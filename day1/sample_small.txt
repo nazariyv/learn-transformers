@@ -1,0 +1,59 @@
+Overriding: out_dir = out-shakespeare-char-small
+Overriding: device = mps
+Overriding: compile = False
+Overriding: dtype = float32
+Overriding: num_samples = 3
+Overriding: max_new_tokens = 400
+number of parameters: 0.80M
+Loading meta from data/shakespeare_char/meta.pkl...
+
+That not and of this neht a lord shall stell the maid
+not for sembly in blow the she were no the broth
+sace crear in what hus from hourt canter here!
+Thy post a coursel my happhing fond esend
+Of the me blod I have at affor's o' for werer.
+
+YELEO:
+Went nacte king it you hath Cliffsly all tiser mut
+To spep rught exery done more flaint
+The dewn oung of my have mother deat'd all ever's
+the wif Dome so
+---------------
+
+
+MANELO:
+We is lay foak if your beate,
+Hath er to stricton a do som
+Nought the the be mine womed.
+
+ARCIO:
+Shall lord me, not arem your face?
+As this liple, the oman chan plese at he ret
+Of murth thing you shall the cursing to inge,
+And not hat no, our nothing the dore.
+
+DUKE VINCENCUTIO:
+Day of eress, and say at now thy not
+Would you do ather amby, and kgent and farm mysin
+Thought this make this c
+---------------
+
+If that have it help your not to from herre.
+
+CAUS:
+
+Cautifel, cous but with the brares is fords:
+Your my shall arrimant And onne the weary
+Are the come such for upper Ra notherient former,
+I neay but the word sendles.
+
+YORCUS:
+Comford; but of that hey quistior.
+
+HENRY VINGBRY:
+Yet shall he sour in goods nears, he fing in they stry tough
+Sis rough prought prome.
+
+LORCUTER:
+IBold fuch I have sway p
+---------------

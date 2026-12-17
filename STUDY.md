@@ -1,0 +1,41 @@
+# How to study
+
+No videos. Every concept is explained inside the notebooks, next to the code.
+
+## Start
+
+```bash
+uv sync               # once
+uv run jupyter lab    # opens in your browser
+```
+
+Open `stage1/01_autograd.ipynb` and run it top to bottom (Shift+Enter).
+You can also open the notebooks in VS Code (pick the `.venv` Python as the kernel).
+
+## How each notebook works
+
+- Text explains a concept, then a **✏️ EXERCISE** cell asks you to write code. Replace `raise NotImplementedError`.
+- The cell after it **checks your answer**: ✅ means move on, ❌ tells you what's wrong.
+- Stuck? Open the **▸ Hint** under the exercise. Still stuck? Ask Claude about that exercise.
+- Don't open `stage1/checks.py`. It contains the answers.
+
+## The path
+
+| # | Notebook | You build | Time |
+|---|----------|-----------|------|
+| 1 | `stage1/01_autograd.ipynb` | an autograd engine + a tiny neural net | 3–5 h |
+| 2 | `stage1/02_bigram.ipynb` | first language model: counting, then neural | 2–3 h |
+| 3 | `stage1/03_mlp.ipynb` | an MLP language model with embeddings | 3–4 h |
+| 4 | `stage1/04_diagnostics.ipynb` | plots that explain why training breaks | 3–4 h |
+| 5 | `stage1/05_backprop_ninja.ipynb` | every gradient by hand | 4–6 h |
+
+Do them in order. Each one ends with "Next: …".
+
+## Optional: see where you're heading
+
+`./day1/run.sh small` trains a small GPT on Shakespeare in ~70 seconds using Karpathy's nanoGPT, so you can see
+the destination. It's not required for the notebooks.
+
+## Habit
+
+After each training run you do, add a line to `runs.md`: what you changed and the val loss.
