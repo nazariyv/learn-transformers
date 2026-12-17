@@ -1,0 +1,242 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,array,enumitem,graphicx,listings}
+\usepackage[margin=2cm,top=1.7cm,bottom=1.8cm]{geometry}
+\usepackage{tikz,pgfplots}
+\usepackage[most]{tcolorbox}
+\usetikzlibrary{arrows.meta,positioning}
+\pgfplotsset{compat=1.16}
+\definecolor{ink}{HTML}{1F4E9C}
+\definecolor{ask}{HTML}{B5471B}
+\definecolor{soft}{HTML}{F3F5F9}
+\usepackage[colorlinks,linkcolor=ink,urlcolor=ink]{hyperref}
+\hypersetup{pdftitle={Notebook 01 recap: autograd from scratch}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4pt plus 1pt}
+\setlist{nosep,leftmargin=1.4em}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,commentstyle=\color{black!55},
+  language=Python,backgroundcolor=\color{soft},frame=none,aboveskip=5pt,belowskip=5pt,xleftmargin=4pt,showstringspaces=false}
+\newtcolorbox{asked}[1]{enhanced,breakable=false,colback=ask!5,colframe=ask,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=3pt,bottom=3pt,
+  fonttitle=\bfseries\small,title={You asked: #1},before skip=7pt,after skip=7pt}
+\newtcolorbox{core}{enhanced,colback=ink!5,colframe=ink,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newcommand{\pd}[2]{\frac{\partial #1}{\partial #2}}
+\newcommand{\code}[1]{\texttt{#1}}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{0pt}{11pt plus 2pt}{3pt}{\large\bfseries\color{ink}}}
+\makeatother
+
+\begin{document}
+{\LARGE\bfseries Notebook 01 recap: autograd from scratch}\\[2pt]
+{\small\color{black!60} Reminder sheet for \code{stage1/01\_autograd.ipynb}. Pictures and numbers come from your own code and trained network.
+\textcolor{ask}{\bfseries Orange boxes} are the things you asked about.}
+
+\begin{core}
+\textbf{The notebook in five lines}
+\begin{enumerate}
+\item \code{node.grad} is an \textbf{exchange rate}: how much the loss $L$ moves per unit this node moves.
+\item Along a path, rates \textbf{multiply} (chain rule). Across paths, they \textbf{add} (\code{+=}).
+\item \code{backward()}: set \code{L.grad = 1}, then visit every node after everything computed from it.
+\item Training: \textbf{forward, zero the grads, backward, update}; repeat.
+\item Without a bend (\code{tanh}) between layers, any number of layers is still one straight line.
+\end{enumerate}
+\end{core}
+
+\section{Gradients: multiply along a path, add across paths}
+
+Take $L = a\cdot b + a$ with $a=2,\ b=-3$. Black is the forward pass (\code{.data}), blue the backward pass (\code{.grad}).
+
+\begin{center}
+\begin{tikzpicture}[n/.style={draw,rounded corners=2pt,align=center,inner sep=4pt,font=\small},>={Stealth[length=5pt]},g/.style={text=ink}]
+\node[n] (a) at (0,0.75) {$a=2$\\\textcolor{ink}{grad $-2$}};
+\node[n] (b) at (0,-0.75) {$b=-3$\\\textcolor{ink}{grad $2$}};
+\node[n] (e) at (4.6,-0.75) {$e=ab=-6$\\\textcolor{ink}{grad $1$}};
+\node[n] (L) at (9.2,0) {$L=e+a=-4$\\\textcolor{ink}{grad $1$}};
+\draw[->] (a) -- node[above,sloped,font=\footnotesize,g]{rate $b=-3$} (e);
+\draw[->] (b) -- node[below,font=\footnotesize,g]{rate $a=2$} (e);
+\draw[->] (e) -- node[below,sloped,font=\footnotesize,g]{rate $1$} (L);
+\draw[->] (a) to[out=12,in=165] node[above,font=\footnotesize,g]{rate $1$} (L);
+\end{tikzpicture}
+\end{center}
+\vspace{-6pt}
+\[
+\pd{L}{a} \;=\; \underbrace{(-3)\cdot 1}_{\text{path through } e} \;+\; \underbrace{1\cdot 1}_{\text{direct path}} \;=\; -2 .
+\]
+
+\textbf{To test any gradient}, measure it: $f'(x)\approx\bigl(f(x+h)-f(x-h)\bigr)/(2h)$. Subtracting the Taylor expansions of $f(x\pm h)$ cancels
+the $h^2 f''$ terms, so the error is of order $h^2$ (one-sided: order $h$). It needs two forward passes \emph{per parameter}; backprop gets
+every gradient in one backward pass.
+
+\section{The engine}
+
+Each operation computes its result now and saves a small \code{\_backward} for later. All of them have the same form:
+
+\begin{lstlisting}
+self.grad += local_derivative * out.grad   # my rate = (my effect on out) * (out's rate)
+\end{lstlisting}
+
+\begin{center}\small
+\begin{tabular}{@{}lllllll@{}}
+\toprule
+operation & $a+b$ & $a\cdot b$ & $x^k$ & $e^x$ & $\tanh x$ & $\operatorname{relu}(x)=\max(0,x)$\\
+\midrule
+local derivative & $1,\ 1$ & $b,\ a$ & $k\,x^{k-1}$ & $e^x$ & $1-\tanh^2 x$ & $1$ if $x>0$, else $0$\\
+remember & copies & swaps & & itself & $\to 0$ when saturated & on / off gate\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{minipage}[t]{0.50\linewidth}\vspace{0pt}
+\begin{lstlisting}
+def backward(self):
+    topo, visited = [], set()
+    def build(v):          # inputs, then me
+        if v not in visited:
+            visited.add(v)
+            for child in v._prev: build(child)
+            topo.append(v)
+    build(self)
+    self.grad = 1.0        # dL/dL
+    for node in reversed(topo): node._backward()
+\end{lstlisting}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.47\linewidth}\vspace{2pt}
+\textbf{What goes wrong if you drop a piece}
+\begin{itemize}
+\item \textbf{Order:} a node passes on its \code{grad} before it is complete.
+\item \textbf{\code{visited}:} a node used twice runs twice.
+\item \textbf{Seed \code{1.0}:} every gradient is 0.
+\item \textbf{\code{+=} written as \code{=}:} the second path erases the first.
+\item \textbf{Building with \code{.data}:} the graph is cut, and the weights behind the cut get no gradient.
+\end{itemize}
+\end{minipage}
+
+\textbf{Memory:} each \code{\_backward} needs values from the forward pass, so training must keep them all. Only running the model can drop them.
+
+\section{The network}
+
+\begin{itemize}
+\item \textbf{Neuron:} $\tanh(w_1x_1+\dots+w_nx_n+b)$. \ \textbf{Layer:} neurons side by side, all given the same input.
+\item \textbf{MLP:} layers in a chain. The last one has no \code{tanh}, so the score can be any number. Score $>0$ is red, $<0$ is blue.
+\end{itemize}
+
+\begin{asked}{is this 3 layers because the output neuron counts as a layer?}
+Yes. A layer counts if it has its own weights and biases; the input $[x_1,x_2]$ has none, so it doesn't.
+\begin{center}\small\vspace{-3pt}
+$[x_1,x_2]\ \longrightarrow\ \underset{2\cdot16+16\,=\,48}{\boxed{\text{layer 1: 16}}}\ \longrightarrow\
+\underset{16\cdot16+16\,=\,272}{\boxed{\text{layer 2: 16}}}\ \longrightarrow\ \underset{16+1\,=\,17}{\boxed{\text{layer 3: 1}}}\ \longrightarrow\ \text{score}
+\qquad 48+272+17=337\text{ parameters}$
+\end{center}\vspace{-3pt}
+It is also why a layer 2 neuron has exactly \emph{one} outgoing weight (one neuron to feed), and a layer 1 neuron has 16.
+\end{asked}
+
+\textbf{Why the bend matters.} Without \code{tanh}, $W_2(W_1x+b_1)+b_2=(W_2W_1)x+(W_2b_1+b_2)$: two linear layers are one linear layer.
+
+\section{Training}
+
+\begin{minipage}[c]{0.40\linewidth}
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=4.5cm,xlabel={$y\cdot\text{score}$},ylabel={loss},xmin=-1.5,xmax=2.5,ymin=-0.15,ymax=2.6,
+  axis lines=left,xtick={-1,0,1,2},ytick={0,1,2},label style={font=\small},tick label style={font=\footnotesize},clip=false]
+\fill[black!7] (axis cs:1,0) rectangle (axis cs:2.45,2.4);
+\addplot[ink,very thick] coordinates {(-1.4,2.4) (1,0) (2.4,0)};
+\addplot[black!55,dashed,thick] coordinates {(-1.4,1) (0,1) (0,0)};
+\node[font=\footnotesize,align=center] at (axis cs:1.72,1.4) {safe:\\gradient 0};
+\node[font=\footnotesize,ink,anchor=west] at (axis cs:-0.55,1.85) {hinge};
+\node[font=\footnotesize,black!60] at (axis cs:-0.72,0.72) {0--1 error};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.57\linewidth}
+\textbf{Hinge loss:} $\operatorname{relu}(1-y\cdot\text{score})$ with label $y=\pm1$.
+\begin{itemize}
+\item Counting errors (dashed) is a flat step: slope 0, no direction to move in. Hinge has a slope.
+\item It asks for a margin of 1, not just the right sign.
+\item Past the margin the gradient is 0: the point stops pulling. In your trained network only 4 of the 100 points still pull.
+\end{itemize}
+\textbf{Regularization:} add $10^{-4}\sum p^2$. Its gradient $2\cdot10^{-4}p$ pulls every parameter slightly toward 0 at each step (weight decay).
+\end{minipage}
+
+\begin{lstlisting}
+scores = [model(x) for x in X]                        # 1. forward
+loss   = mean(relu(1 - y*score)) + 1e-4 * sum(p*p)    #    one number (pseudocode)
+model.zero_grad()                                     # 2. zero:     += never forgets, so clear it
+loss.backward()                                       # 3. backward: fills p.grad for all 337
+for p in model.parameters(): p.data -= lr * p.grad    # 4. update:   step against the slope
+\end{lstlisting}
+
+\begin{center}
+\includegraphics[width=0.86\linewidth]{figures/01-autograd-result.pdf}\\[-1pt]
+{\small Your run: loss $0.77\to0.02$ in 100 steps, 79\%\,$\to$\,100\% correct, and the learned boundary.}
+\end{center}
+
+\section{Breaking it on purpose}
+
+\begin{center}
+\includegraphics[width=0.92\linewidth]{figures/01-autograd-broken.pdf}
+\end{center}
+\vspace{-4pt}
+\begin{itemize}
+\item \textbf{No \code{tanh}:} the loss settles, but too high. The boundary can only be a straight line.
+\item \textbf{No \code{zero\_grad}:} looks fine at first, then the loss climbs. Old gradients pile up and keep pushing.
+\item \textbf{Learning rate too high:} the loss spikes and keeps jumping. Each step overshoots the valley.
+\end{itemize}
+
+\section{Looking inside the trained network}
+
+\begin{center}
+\includegraphics[width=0.90\linewidth]{figures/01-autograd-layers.pdf}\\[-1pt]
+{\small The top 3 neurons of each layer ($w$: weight into the score). Layer 1 makes straight cuts; layer 2 combines them into curves.}
+\end{center}
+
+\begin{asked}{do the colours show the activation, subtle near the line and saturated far away?}
+Yes. Colour is the \code{tanh} output: pale $\approx 0$ near the black line ($z=0$), deep blue or red as it saturates at $\mp1$.
+
+\textbf{Layer 1, exactly:} $z=w\cdot x+b=\lVert w\rVert\times(\text{signed distance to the line})$. Write $x=x_0+d\,\frac{w}{\lVert w\rVert}$ with $x_0$
+on the line; then $w\cdot x+b=0+d\lVert w\rVert$. So larger weights give a sharper change of colour.
+
+\textbf{Layer 2, only roughly:} its $z$ is built from layer 1's outputs, which level off at $\pm1$. It need not keep growing with distance, so a region far from the line can stay pale.
+\end{asked}
+
+\begin{asked}{is that intended in layer 2, or would it be better if it worked like layer 1?}
+Intended. If layer 2 made straight cuts too, it would only be a wider layer 1. Combining cuts gives it \emph{curved} building blocks.
+Pale means ``no strong opinion here''; other neurons decide the score there.
+
+{\small Fine print: one wide layer of straight cuts can also give a curved \emph{final} boundary, because the output adds the cuts up. The second layer makes the pieces themselves curved.}
+\end{asked}
+
+\begin{asked}{what makes a neuron ``top''?}
+The largest outgoing weights in absolute value: the next layer listens to it most.
+\begin{center}\small\vspace{-2pt}
+layer 2: $|w_k|$ \qquad\qquad layer 1: $\sum_{j=1}^{16}|w_{jk}|$ \ (sum over the 16 neurons it feeds)\vspace{-2pt}
+\end{center}
+Since $|\tanh|<1$, neuron $k$ of layer 2 can add at most $|w_k|$ to the score. The sign only says which way it pushes ($+$ red, $-$ blue).
+
+\textbf{How far to trust it.} The direct test is \textbf{ablation}: force one neuron to output 0 and see how much the loss rises. On your network:
+\begin{center}\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+& top 5 by weight & top 5 by ablation & in both\\
+\midrule
+layer 2 & 2, 1, 11, 13, 0 & 2, 11, 1, 6, 0 & 4 of 5\\
+layer 1 & 6, 2, 5, 8, 3 & 2, 7, 13, 1, 8 & 2 of 5\\
+\bottomrule
+\end{tabular}
+\end{center}
+Good for layer 2, weak for layer 1, whose outputs still pass through another layer before they reach the score.
+\end{asked}
+
+\section{Test yourself (cover the right column)}
+
+{\small\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.355\linewidth}>{\raggedright\arraybackslash}p{0.61\linewidth}@{}}
+\toprule
+What does \code{w.grad = -3} tell you? & Raise $w$ a little and the loss falls 3 times as much. The update raises $w$.\\
+Why go backwards? & A node's rate needs the rate of what comes after it; only $L$'s is known at the start.\\
+Why \code{+=}, and what does it cost? & Paths add up (a weight serves all 100 points). Cost: zero the grads each step.\\
+$y=+1$, score $=3.5$: its pull on the weights? & None from the hinge loss: $1-3.5<0$, so \code{relu} gives gradient 0.\\
+Why is layer 1 straight and layer 2 curved? & Layer 1 sees $x$ directly. Layer 2 sees layer 1's bent outputs.\\
+Loss looks fine, then climbs. First suspect? & A missing \code{zero\_grad()}.\\
+What does PyTorch change? & Each node is a whole array, not one number. The idea is the same.\\
+\bottomrule
+\end{tabular}}
+\end{document}
