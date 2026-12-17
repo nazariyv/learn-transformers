@@ -176,13 +176,13 @@ def _bigram_nll(P, words, stoi):
 def ch02_counts(N, train, stoi):
     ref = _bigram_counts(train, stoi)
     if tuple(N.shape) != (27, 27):
-        _fail(f"N should be 27x27, got {tuple(N.shape)}")
+        _fail(f"the table should be 27x27, got {tuple(N.shape)}")
     if N.sum().item() != ref.sum().item():
-        _fail(f"N should hold {ref.sum().item()} bigrams in total, got {N.sum().item()}. "
+        _fail(f"the table should hold {ref.sum().item()} steps in total, got {N.sum().item()}. "
               "Did you add '.' at both the start and the end of each name?")
     if not torch.equal(N.to(ref.dtype), ref):
         _fail("totals are right but some cells are wrong. Is the row the FIRST char and the column the SECOND?")
-    _ok(f"{ref.sum().item()} bigrams counted correctly")
+    _ok(f"{ref.sum().item()} steps counted correctly")
 
 
 def ch02_probs(P, N):
@@ -191,8 +191,8 @@ def ch02_probs(P, N):
     if not torch.allclose(P.float(), ref, atol=1e-6):
         if torch.allclose(P.sum(0), torch.ones(27), atol=1e-4):
             _fail("your COLUMNS sum to 1, but each ROW should. Check keepdim=True when you divide.")
-        _fail("P doesn't match (N+1) normalized along each row")
-    _ok("P is correct: add-one smoothing, and every row sums to 1")
+        _fail("the probabilities are wrong. Did you add 1 to every count, and divide each row by its own total?")
+    _ok("probabilities correct: add-one smoothing, and every row sums to 1")
 
 
 def ch02_nll(nll, P, train, val, stoi):
@@ -267,6 +267,26 @@ def ch03_init(init_params_fixed, forward, X, Y):
     if sat > 0.3:
         _fail(f"loss is fine, but {sat:.0%} of hidden units are saturated (|tanh| > 0.97). Scale W1 down too.")
     _ok(f"initial loss {loss:.3f} (ideal 3.296), {sat:.1%} of tanh units saturated")
+
+
+def ch03_step(train_step, init, forward, X, Y, lr=0.1):
+    X, Y = X[:32], Y[:32]
+    mine, ref = init(), init()
+    for k in range(2):
+        loss = F.cross_entropy(forward(ref, X), Y)
+        grads = torch.autograd.grad(loss, list(ref.values()))
+        with torch.no_grad():
+            for p, d in zip(ref.values(), grads):
+                p -= lr * d
+        got = train_step(mine, X, Y, lr)
+        if not isinstance(got, float):
+            _fail(f"train_step should return the loss as a plain number, got {type(got).__name__}")
+        if not _close(got, loss.item(), 1e-4):
+            _fail(f"step {k + 1}: the loss before the update should be {loss.item():.4f}, got {got:.4f}")
+        if not all(torch.allclose(mine[name], ref[name], atol=1e-5) for name in ref):
+            _fail("the parameters are wrong after one step. Check the direction and size of the update." if k == 0 else
+                  "the first step is right but the second is wrong. Are gradients from the first step still there?")
+    _ok("one training step: loss, gradients and update are right")
 
 
 def ch03_trained(forward, params, X, Y, target=2.20):
