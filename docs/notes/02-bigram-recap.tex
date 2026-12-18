@@ -1,0 +1,233 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,array,enumitem,graphicx,listings}
+\usepackage[margin=1.9cm,top=1.6cm,bottom=1.7cm]{geometry}
+\usepackage{tikz}
+\usepackage[most]{tcolorbox}
+\usetikzlibrary{arrows.meta,positioning}
+\definecolor{ink}{HTML}{1F4E9C}
+\definecolor{ask}{HTML}{B5471B}
+\definecolor{soft}{HTML}{F3F5F9}
+\usepackage[colorlinks,linkcolor=ink,urlcolor=ink]{hyperref}
+\hypersetup{pdftitle={Notebook 02 recap: bigram language model}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4pt plus 1pt}
+\setlist{nosep,leftmargin=1.4em}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,keepspaces=true,commentstyle=\color{black!55},
+  language=Python,backgroundcolor=\color{soft},frame=none,aboveskip=5pt,belowskip=5pt,xleftmargin=4pt,showstringspaces=false}
+\newtcolorbox{asked}[1]{enhanced,breakable=false,colback=ask!5,colframe=ask,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=3pt,bottom=3pt,
+  fonttitle=\bfseries\small,title={You asked: #1},before skip=6pt,after skip=6pt}
+\newtcolorbox{core}{enhanced,colback=ink!5,colframe=ink,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newcommand{\code}[1]{\texttt{#1}}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{0pt}{10pt plus 2pt}{3pt}{\large\bfseries\color{ink}}}
+\makeatother
+
+\begin{document}
+{\LARGE\bfseries Notebook 02 recap: bigram language model}\\[2pt]
+{\small\color{black!60} Reminder sheet for \code{stage1/02\_bigram.ipynb}. Numbers and plots come from the 32k names dataset and your 200-step run.
+\textcolor{ask}{\bfseries Orange boxes} answer the exact questions you asked along the way.}
+
+\begin{core}
+\textbf{The notebook in five lines}
+\begin{enumerate}
+\item A language model predicts a \textbf{probability distribution over the next token} given the context so far.
+\item \textbf{Counting} every consecutive pair (plus add-one smoothing) gives the optimal bigram table: val loss \textbf{2.45} (perplexity $\approx 11.6$).
+\item \textbf{Loss} $=-\frac{1}{n}\sum\log p_k$ averaged over \textbf{all steps} (not names); \textbf{perplexity} $=e^{\text{loss}}$ is the effective number of choices it guesses among.
+\item The neural version stores $\ln(\text{count})$ (\textbf{logits}) in a $27\times 27$ weight table \code{W}: \textbf{one-hot $\to$ \code{@ W} $\to$ softmax $\to$ pick \code{ys} $\to$ \code{-log().mean()}}.
+\item \textbf{Temperature $T$} divides logits before softmax (\code{z / T}), dialing generation from safe/repetitive ($T<1$) to random gibberish ($T>1$).
+\end{enumerate}
+\end{core}
+
+\section{Counting, smoothing, broadcasting, and the loss}
+
+Every name is wrapped in \code{.} (index 0), which marks both start and end: \code{emma} becomes \code{.emma.} (5 consecutive steps).
+Counting all 25,626 training names fills a $27\times 27$ table \code{N} (row $=$ current char, column $=$ next char, 182,625 total steps).
+To turn counts into probabilities: add 1 to every cell (\textbf{add-one smoothing}, so unseen pairs like \code{jq} never give $\log 0 = -\infty$), then divide each row by its own sum.
+
+\begin{center}\small
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\textbf{Right: \code{counts / counts.sum(1, keepdim=True)}}\\[3pt]
+$\begin{bmatrix}1&3\\1&9\end{bmatrix}\!\div\!\begin{bmatrix}4\\10\end{bmatrix}
+=\begin{bmatrix}0.25&0.75\\0.10&0.90\end{bmatrix}$\\[3pt]
+\textcolor{ink}{\small rows sum to $[1,\,1]$}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\textbf{Trap: \code{counts / counts.sum(1)} (no \code{keepdim})}\\[3pt]
+$\begin{bmatrix}1&3\\1&9\end{bmatrix}\!\div\!\begin{bmatrix}4&10\end{bmatrix}
+=\begin{bmatrix}0.25&0.30\\0.25&0.90\end{bmatrix}$\\[3pt]
+\textcolor{ask}{\small rows sum to $[0.55,\,1.15]$!}
+\end{minipage}
+\end{center}
+\textbf{Rule of thumb:} use \code{keepdim=True} whenever you reduce a table (\code{sum}, \code{mean}, \code{max}) and combine the result back with that same table.
+
+\textbf{Loss (NLL / cross-entropy) and perplexity.} The probability of a whole text is the product $\prod_k p_k$, which underflows to 0 over 180k steps.
+Taking $-\log$ turns products into positive costs that add safely; averaging over all $n$ steps gives
+$\text{loss} = -\frac{1}{n}\sum_{k=1}^{n}\log p_k$.
+Undoing the log gives \textbf{perplexity} $= e^{\text{loss}}$: how many equally likely options the model is effectively guessing among.
+Uniform guessing over 27 chars gives $\ln 27 \approx 3.30$ (ppl 27); your bigram gets \textbf{2.45} (ppl 11.6); \code{emma} scores 2.51 (ppl 12.3), while \code{jqxz} scores 4.41 (ppl 82.3).
+
+\begin{asked}{what is a ``step count'', and why not average per name?}
+A \textbf{step} is one character-to-next-character transition. \code{.emma.} has 6 symbols $\implies$ \textbf{5 steps} (\code{len - 1}); \code{.bo.} has \textbf{3 steps}.
+Together \code{["emma", "bo"]} have 8 steps.
+If you divide each name's loss by its own length and then average across names, a 2-letter name counts just as much as a 12-letter name.
+Instead, accumulate \code{total\_loss} and \code{step\_count} across every transition of every name, and divide \textbf{once} at the end.
+\end{asked}
+
+\section{Why counting hits a wall --- and how \code{xs}, \code{ys}, and \code{W} work}
+
+\begin{asked}{why 20,000 rows for 3 chars --- and why does \code{W} still use 1 char?}
+Each \textbf{row} of a counting table represents one possible context (``what I've seen so far''), and the 27 columns hold the next-char probabilities:
+1 char $\to 27$ rows; 2 chars $\to 27^2=729$ rows; 3 chars $\to 27^3=19{,}683$ rows ($\sim 531\text{k}$ cells, mostly empty);
+10 chars $\to 27^{10}\approx 200$ trillion rows.
+
+A single $27\times 27$ matrix \code{W} does \emph{not} beat $27^k$ by itself --- it is a \textbf{sanity-check bridge}.
+Keeping the 1-char problem lets us build the reusable pipeline (\code{logits $\to$ softmax $\to$ NLL $\to$ backward}) and prove that gradient descent
+recovers the exact same 2.45 table that counting gave us. In notebook 03 we keep that exact pipeline and swap \code{W} for a 3-char MLP.
+\end{asked}
+
+\begin{asked}{what are \code{xs} and \code{ys} --- and don't \code{e$\to$m} and \code{e$\to$l} contradict each other?}
+Every name is chopped into \textbf{independent 1-char examples} and stacked into two parallel 1D lists of length 182,625:
+\code{xs} (inputs: current char) and \code{ys} (targets: next char). Context is still strictly 1 char.
+For \code{["emma", "ella"]}, example 1 is \code{e$\to$m} and example 6 is \code{e$\to$l}.
+They \emph{do} pull in different directions on the exact same row \code{W[5]} (the row for \code{e}) --- and that \textbf{tug-of-war} is how the model learns probabilities!
+Because \code{e$\to$l} appears $\sim 4\times$ more often in \code{train} than \code{e$\to$m}, it pulls $\sim 4\times$ harder.
+The unique balance point of lowest NLL is when \code{softmax(W[5])} equals the true frequencies after \code{e} (which is also why loss bottoms out at $\sim 2.45$, never 0).
+\end{asked}
+
+\begin{asked}{what do the numbers inside \code{W} (and \code{W\_tiny}) actually represent?}
+Literally \textbf{$\ln(\text{count})$} (the natural log of a count, called a \textbf{logit}). Take row 1 of \code{W\_tiny}, \code{[2.0, -1.0, 0.0]}:
+\begin{center}\small\vspace{-3pt}
+\begin{tabular}{@{}llll@{}}
+\toprule
+next letter & entry in \code{W\_tiny} ($\ln\text{count}$) & undo log with $e^z$ (``count'') & divide by sum (8.76) $\to$ prob\\
+\midrule
+\code{a} & \textbf{2.0} & $e^{2.0} = \mathbf{7.39}$ & \textbf{84\%}\\
+\code{b} & \textbf{$-1.0$} & $e^{-1.0} = \mathbf{0.37}$ & \textbf{4\%}\\
+\code{c} & \textbf{0.0} & $e^{0.0} = \mathbf{1.00}$ & \textbf{11\%}\\
+\bottomrule
+\end{tabular}\vspace{-3pt}
+\end{center}
+\textbf{Why logs instead of raw counts?} Gradient descent adds and subtracts freely (\code{W -= lr * W.grad}). Raw counts cannot go negative;
+storing $\ln(\text{count})$ lets gradient descent push an entry to $-10$ safely ($e^{-10}=0.000045$ is still a valid positive count).
+Before training, \code{W} holds arbitrary random guesses; after training, \code{W} converges to $\approx\ln(\text{real count})$ (up to an additive constant per row, since $e^{z+c}=e^c e^z$ cancels in softmax).
+\end{asked}
+
+\section{The forward flow --- crystal clear, step by step}
+
+There are no PyTorch classes or layers here: the entire forward pass + loss is \textbf{five lines of tensor math}.
+Follow a concrete 2-example batch on the 3-letter toy alphabet (\code{a}=0, \code{b}=1, \code{c}=2) with examples \code{b$\to$c} and \code{a$\to$b}
+(\code{xs = [1, 0]}, \code{ys = [2, 1]}), alongside the real \code{(n, 27)} shapes underneath each box:
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw=ink, fill=soft, rounded corners=2.5pt, align=center, inner sep=4pt, font=\footnotesize},
+  shp/.style={font=\scriptsize\ttfamily, text=ink},
+  lbl/.style={font=\scriptsize\bfseries, text=ask, align=center},
+  >={Stealth[length=4.5pt]}
+]
+% Row 1: steps 1, 2, 3
+\node[box] (xs) at (0,0) {\textbf{inputs \code{xs}}\\ \code{[1, 0]}\\ {\scriptsize(\code{b}, \code{a})}};
+\node[shp,below=2pt of xs] {(n,)};
+
+\node[box] (oh) at (3.7,0) {\textbf{1. \code{xenc}}\\ $\begin{bmatrix}0&1&0\\1&0&0\end{bmatrix}$};
+\node[shp,below=2pt of oh] {(n, 27)};
+
+\node[box] (lg) at (7.8,0) {\textbf{2. \code{logits}}\\ $\begin{bmatrix}2&-1&0\\5&2&7\end{bmatrix}$};
+\node[shp,below=2pt of lg] {(n, 27)};
+
+\node[box] (pr) at (12.4,0) {\textbf{3. \code{probs}}\\ $\begin{bmatrix}.84&.04&\mathbf{.11}\\.12&\mathbf{.006}&.88\end{bmatrix}$};
+\node[shp,below=2pt of pr] (prshp) {(n, 27) \textrm{rows sum 1}};
+
+\draw[->,thick] (xs) -- node[above,lbl]{\code{one\_hot}\\\code{.float()}} (oh);
+\draw[->,thick] (oh) -- node[above,lbl]{\code{@ W}\\{\scriptsize matmul}} (lg);
+\draw[->,thick] (lg) -- node[above,lbl]{\code{exp()}\\{\scriptsize / row sum}} (pr);
+
+% Row 2: steps 4, 5
+\node[box] (pk) at (7.8,-2.75) {\textbf{4. \code{picked}}\\ \code{[0.1142, 0.0059]}\\ {\scriptsize\code{probs[0,2]}, \code{probs[1,1]}}};
+\node[shp,below=2pt of pk] {(n,)};
+
+\node[box] (ls) at (12.4,-2.75) {\textbf{5. \code{loss}}\\ \code{tensor(3.6513)}\\ {\scriptsize(keep as tensor!)}};
+\node[shp,below=2pt of ls] {scalar};
+
+\node[box,draw=ask,fill=ask!5] (ys) at (3.7,-2.75) {\textbf{targets \code{ys}}\\ \code{[2, 1]}\\ {\scriptsize(\code{c}, \code{b})}};
+\node[shp,below=2pt of ys,text=ask] {(n,)};
+
+\draw[->,thick] (prshp.south) -- ++(0,-0.48) -| node[pos=0.25,below=1pt,lbl]{index with \code{[arange(n), ys]}} (pk.north);
+\draw[->,thick,ask,dashed] (ys) -- node[above,lbl]{columns} (pk);
+\draw[->,thick] (pk) -- node[above,lbl]{\code{-log().mean()}} (ls);
+\end{tikzpicture}
+\end{center}
+
+\begin{lstlisting}
+def forward_loss(W, xs, ys):
+    xenc   = F.one_hot(xs, num_classes=27).float()  # 1. (n,) -> (n, 27) float rows (for @)
+    logits = xenc @ W                               # 2. (n, 27) @ (27, 27) -> plucked rows
+    counts = logits.exp()                           # 3a. undo ln(count) -> positive "counts"
+    probs  = counts / counts.sum(1, keepdim=True)   # 3b. softmax: each row sums to 1
+    picked = probs[torch.arange(len(xs)), ys]       # 4. row k, col ys[k] -> prob of true char
+    return -picked.log().mean()                     # 5. scalar tensor (no .item()!)
+\end{lstlisting}
+
+\textbf{Four things that trip people up here (and how to remember them):}
+\begin{itemize}
+\item \textbf{\code{@} vs \code{*}:} in Python/PyTorch, \code{A @ B} is \textbf{matrix multiplication}; \code{A * B} is entry-by-entry. Multiplying a one-hot row by \code{W} simply plucks out that symbol's row --- which is why \code{one\_hot(xs) @ W == W[xs]} (real 50k-vocab LLMs index \code{W[xs]} directly).
+\item \textbf{Why \code{torch.arange(len(xs))} in step 4?} Unlike Section 1 (where \code{probs} had 1 row per \emph{symbol}), here \code{probs} has 1 row per \emph{training example}. Example \code{k} sits in row \code{k}, and its true next symbol is in column \code{ys[k]}.
+\item \textbf{Training loop:} repeat 200 times: compute \code{loss = forward\_loss(W, xs\_tr, ys\_tr)}, zero \code{W.grad = None}, run \code{loss.backward()}, and update \code{W.data -= 50 * W.grad} (always \code{W.grad}, never \code{loss.grad}).
+\item \textbf{Why \code{lr = 50}?} Because \code{loss} averages over all 182,625 steps and each row of \code{W} is used by only $\sim 1/27$ of them, so entries of \code{W.grad} are tiny ($\sim 10^{-3}$). Multiplying by 50 yields normal-sized updates ($\sim 0.1$).
+\end{itemize}
+
+\begin{center}
+\includegraphics[width=0.96\linewidth]{figures/02-bigram-compare.pdf}\\[-2pt]
+{\small 200 steps of gradient descent drive train loss $3.76\to 2.46$ (val $2.460$ vs counting $2.453$; max entry difference $0.041$).}
+\end{center}
+
+\section{Temperature $T$: dialing randomness at sampling time}
+
+To generate a name, start at \code{.}, look up row \code{W[ix]}, turn it into probabilities, draw the next letter with \code{torch.multinomial}, and feed it back in until you sample \code{.}.
+Dividing the logits by a positive number $T$ (\textbf{temperature}) before softmax changes how sharp or flat that wheel is:
+\[
+p_j(T) \;=\; \frac{e^{z_j / T}}{\sum_k e^{z_k / T}}
+\]
+Look at what dividing our toy row \code{z = [2.0, -1.0, 0.0]} by $T$ does before \code{softmax}:
+\begin{itemize}
+\item \textbf{$T < 1$ (sharper / safer):} dividing by $0.5$ doubles every gap (\code{[4, -2, 0]}) $\to$ \textbf{\code{[98\%, 0.2\%, 1.8\%]}}. As $T\to 0^+$, 100\% of the mass collapses onto the single highest logit (\textbf{greedy decoding}: deterministic, repetitive).
+\item \textbf{$T = 1.0$ (truthful):} \code{[2, -1, 0]} $\to$ \textbf{\code{[84\%, 4\%, 11\%]}}. Samples from the exact distribution the model learned.
+\item \textbf{$T > 1$ (flatter / wilder):} dividing by $2.0$ halves every gap (\code{[1, -0.5, 0]}) $\to$ \textbf{\code{[63\%, 14\%, 23\%]}}. As $T\to\infty$, every $z_j/T\to 0$, $e^0=1$, and the wheel becomes \textbf{uniform} ($1/27$ each, pure gibberish).
+\end{itemize}
+
+\begin{center}
+\includegraphics[width=0.96\linewidth]{figures/02-bigram-temp.pdf}
+\end{center}
+\vspace{-4pt}
+\begin{center}\small
+\begin{tabular}{@{}cll@{}}
+\toprule
+$T$ & character of samples & actual samples from your trained \code{W}\\
+\midrule
+\code{0.3} & ultra-safe, short, repetitive & \code{kan, a, arina, an, an}\\
+\code{0.5} & safe, plausible short names & \code{ken, a, arina, ay, aderan}\\
+\code{1.0} & true bigram distribution & \code{kedan, frenakey, aderyna, salyler, rion}\\
+\code{2.0} & flat wheel, rare pairs fire constantly & \code{kedle, frenakeyxademynvesuxzler, rpppburfwljusw, ziall}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Test yourself (cover the right column)}
+
+{\small\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.37\linewidth}>{\raggedright\arraybackslash}p{0.60\linewidth}@{}}
+\toprule
+What breaks if you forget \code{keepdim=True}? & A flat row-sum \code{(27,)} broadcasts across columns instead of rows; rows stop summing to 1 silently.\\
+Why divide loss by \code{step\_count}, not \code{len(names)}? & Every character step should weigh equally; averaging per name overweights short names.\\
+What does perplexity $= 11.6$ mean? & On average, the model is as uncertain as guessing uniformly among 11.6 next letters.\\
+Why can't we use a count table for 10-char context? & It would need $27^{10}\approx 200$ trillion rows, almost all empty.\\
+What do the numbers in \code{W} mean after training? & $\ln(\text{count})$ (up to a constant per row): \code{exp(W)} normalized equals the count table.\\
+Why \code{probs[arange(n), ys]} instead of \code{probs[xs, ys]}? & \code{probs} has shape \code{(n, 27)} (one row per example), not \code{(27, 27)} (one row per symbol).\\
+What does adding \code{0.01*(W**2).mean()} do? & Pulls \code{W $\to$ 0}, pushing \code{softmax(W)} toward uniform --- the neural twin of add-one smoothing.\\
+What happens to \code{softmax(z / T)} as $T\to 0$ vs $T\to\infty$? & $T\to 0$: 100\% on the top logit (greedy). $T\to\infty$: uniform ($1/27$ each, pure noise).\\
+\bottomrule
+\end{tabular}}
+\end{document}
