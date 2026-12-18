@@ -28,6 +28,10 @@ You can also open the notebooks in VS Code (pick the `.venv` Python as the kerne
 | 3 | `stage1/03_mlp.ipynb` | an MLP language model with embeddings | 3–4 h |
 | 4 | `stage1/04_diagnostics.ipynb` | plots that explain why training breaks | 3–4 h |
 | 5 | `stage1/05_backprop_ninja.ipynb` | every gradient by hand | 4–6 h |
+| 6 | `stage2/01_bpe_tokenizer.ipynb` | UTF-8 Byte Pair Encoding tokenizer (`train`, `encode`, `decode`) | 2–3 h |
+| 7 | `stage2/02_self_attention.ipynb` | causal mask, Q/K/V, $\sqrt{d_k}$ scaling, vectorized Multi-Head Attention | 3–4 h |
+| 8 | `stage2/03_transformer_block.ipynb` | positional encodings, LayerNorm, residual streams, GELU MLP, Transformer block | 3–4 h |
+| 9 | `stage2/04_gpt_from_scratch.ipynb` | full GPT, weight tying, AdamW + warmup/cosine + grad clip, Shakespeare training & top-k sampling | 3–5 h |
 
 Do them in order. Each one ends with "Next: …".
 
