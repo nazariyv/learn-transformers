@@ -25,7 +25,7 @@ def vocab(words: list[str]) -> tuple[dict[str, int], dict[int, str]]:
     return stoi, itos
 
 
-def build_dataset(words: list[str], stoi: dict[str, int], block_size: int):
+def build_dataset(words: list[str], stoi: dict[str, int], block_size: int) -> tuple[torch.Tensor, torch.Tensor]:
     """Sliding-window contexts of length block_size -> next char. Returns (X, Y) long tensors."""
     X, Y = [], []
     for w in words:
@@ -38,7 +38,7 @@ def build_dataset(words: list[str], stoi: dict[str, int], block_size: int):
     return torch.tensor(X), torch.tensor(Y)
 
 
-def splits(words: list[str], seed: int = 42):
+def splits(words: list[str], seed: int = 42) -> tuple[list[str], list[str], list[str]]:
     """Fixed 80/10/10 train/val/test split. Keep this fixed across ALL experiments."""
     import random
 

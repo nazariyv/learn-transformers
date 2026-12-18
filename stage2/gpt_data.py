@@ -1,6 +1,7 @@
 """Shared dataset and batching helpers for Stage 2 (GPT from scratch)."""
-from pathlib import Path
 import shutil
+from collections.abc import Callable, Iterable
+from pathlib import Path
 
 import requests
 import torch
@@ -24,7 +25,9 @@ def load_shakespeare() -> str:
     return SHAKESPEARE_PATH.read_text(encoding="utf-8")
 
 
-def char_vocab(text: str):
+def char_vocab(
+    text: str,
+) -> tuple[dict[str, int], dict[int, str], Callable[[str], list[int]], Callable[[Iterable[int]], str]]:
     """Build character-level (stoi, itos, encode, decode) for text."""
     chars = sorted(set(text))
     stoi = {ch: i for i, ch in enumerate(chars)}
@@ -34,7 +37,7 @@ def char_vocab(text: str):
     return stoi, itos, encode, decode
 
 
-def splits(ids: list[int] | torch.Tensor, train_frac: float = 0.9):
+def splits(ids: list[int] | torch.Tensor, train_frac: float = 0.9) -> tuple[torch.Tensor, torch.Tensor]:
     """Contiguous train/val split (keeps text order intact, no leakage across split)."""
     t = ids if isinstance(ids, torch.Tensor) else torch.tensor(ids, dtype=torch.long)
     n = int(train_frac * len(t))

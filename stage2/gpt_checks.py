@@ -5,8 +5,8 @@ Spoiler warning: these contain reference checks. Don't read them until you've so
 import math
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 
 def _ok(msg: str):
@@ -366,7 +366,7 @@ def ch04_gpt_model(GPT, vocab_size=65):
         _fail("when targets=None, forward should return (logits, None)")
 
     # 2. Forward with targets -> initial loss near -ln(1/V)
-    logits2, loss2 = model(idx, targets)
+    _, loss2 = model(idx, targets)
     expected_init = math.log(vocab_size)
     if not (expected_init - 0.6 <= loss2.item() <= expected_init + 0.8):
         _fail(

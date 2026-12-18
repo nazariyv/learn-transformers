@@ -3,6 +3,7 @@
 Spoiler warning: these contain reference implementations. Don't read them until you've solved the exercise.
 """
 import math
+from itertools import pairwise
 
 import torch
 import torch.nn.functional as F
@@ -158,7 +159,7 @@ def _bigram_counts(words, stoi):
     N = torch.zeros((27, 27), dtype=torch.int32)
     for w in words:
         chs = ["."] + list(w) + ["."]
-        for c1, c2 in zip(chs, chs[1:]):
+        for c1, c2 in pairwise(chs):
             N[stoi[c1], stoi[c2]] += 1
     return N
 
@@ -167,7 +168,7 @@ def _bigram_nll(P, words, stoi):
     tot, n = 0.0, 0
     for w in words:
         chs = ["."] + list(w) + ["."]
-        for c1, c2 in zip(chs, chs[1:]):
+        for c1, c2 in pairwise(chs):
             tot += -torch.log(P[stoi[c1], stoi[c2]]).item()
             n += 1
     return tot / n
