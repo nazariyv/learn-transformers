@@ -1,0 +1,165 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,array,enumitem,graphicx,listings}
+\usepackage[margin=1.9cm,top=1.6cm,bottom=1.7cm]{geometry}
+\usepackage{tikz}
+\usepackage[most]{tcolorbox}
+\usetikzlibrary{arrows.meta,positioning}
+\definecolor{ink}{HTML}{1F4E9C}
+\definecolor{ask}{HTML}{B5471B}
+\definecolor{soft}{HTML}{F3F5F9}
+\usepackage[colorlinks,linkcolor=ink,urlcolor=ink]{hyperref}
+\hypersetup{pdftitle={Notebook 03 recap: MLP language model}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4pt plus 1pt}
+\setlist{nosep,leftmargin=1.4em}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,keepspaces=true,commentstyle=\color{black!55},
+  language=Python,backgroundcolor=\color{soft},frame=none,aboveskip=5pt,belowskip=5pt,xleftmargin=4pt,showstringspaces=false}
+\newtcolorbox{asked}[1]{enhanced,breakable=false,colback=ask!5,colframe=ask,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=3pt,bottom=3pt,
+  fonttitle=\bfseries\small,title={You asked: #1},before skip=5pt,after skip=5pt}
+\newtcolorbox{core}{enhanced,colback=ink!5,colframe=ink,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newcommand{\code}[1]{\texttt{#1}}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{0pt}{9pt plus 2pt}{3pt}{\large\bfseries\color{ink}}}
+\makeatother
+
+\begin{document}
+{\LARGE\bfseries Notebook 03 recap: MLP language model}\\[2pt]
+{\small\color{black!60} Reminder sheet for \code{stage1/03\_mlp.ipynb}. Numbers and plots come from your 50,000-step run (11,897 params, val loss 2.13 vs.\ bigram 2.45).
+\textcolor{ask}{\bfseries Orange boxes} answer the exact questions you asked along the way.}
+
+\begin{core}
+\textbf{The notebook in five lines}
+\begin{enumerate}
+\item Replace each letter ID with \textbf{10 learned feature numbers} in an embedding table \code{C (27, 10)} so similar letters share learning.
+\item Read 3 letters at once: \code{C[X]} \textbf{(B, 3, 10)} $\to$ flatten \code{.view(B, 30)} $\to$ \textbf{200 \code{tanh} neurons} (\code{W1, b1}) $\to$ \textbf{27 logits} (\code{W2, b2}).
+\item Check step 0 before training! Naive \code{randn} starts at loss \textbf{25.9} (should be $\ln 27 \approx 3.30$) with \textbf{70\%} of \code{tanh} units dead at $\pm 1$.
+\item Fix init with \code{W1 * (5/3)/sqrt(30)} and \code{W2 * 0.01}, \code{b2 = 0} $\implies$ initial loss \textbf{3.31}, only \textbf{19.5\%} saturated.
+\item Train 50,000 cheap \textbf{32-example minibatches} (drop \code{lr} $0.1 \to 0.01$ halfway): val loss drops to \textbf{2.13} (perplexity \textbf{8.4} vs.\ bigram \textbf{11.6}).
+\end{enumerate}
+\end{core}
+
+\section{Embeddings, flattening, and the full forward pass}
+
+Each training example is a 3-letter context padded with \code{.} at the start (e.g.\ \code{..e -> m}) stacked into \code{X} of shape \code{(B, 3)}, where \textbf{\code{B}} is simply the number of examples fed in at once (batch size: 2 in the toy demo, 32 during training, 182,625 in \code{Xtr}).
+
+\begin{asked}{we used integers in Notebook 02 --- why can't we feed raw integers here, and why \code{C}?}
+In Notebook 02, integers (\code{e=5}, \code{z=26}) were \textbf{only row addresses} to pluck a row from \code{W} (\code{W[xs]}) --- never multiplied by weights. Multiplying raw IDs by weights (\code{w * 26}) forces \code{z} to push 26$\times$ harder than \code{a} purely from alphabetical order.
+One-hot vectors avoid that, but each letter is an isolated switch (zero sharing between \code{a} and \code{e}) and every input slot needs a weight in every neuron (50,000 words $\implies$ 50,000 weights/neuron!).
+An \textbf{embedding table \code{C (27, 10)}} gives each letter 10 learned feature numbers so similar letters drift close together and share learning.
+\end{asked}
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw=ink, fill=soft, rounded corners=2.5pt, align=center, inner sep=3.5pt, font=\footnotesize},
+  shp/.style={font=\scriptsize\ttfamily, text=ink},
+  lbl/.style={font=\scriptsize\bfseries, text=ask, align=center},
+  >={Stealth[length=4.5pt]}
+]
+\node[box] (x)  at (0,0)    {\textbf{inputs \code{X}}\\ {\scriptsize 3 letter IDs}};
+\node[shp,below=2pt of x]   {(B, 3)};
+
+\node[box] (e)  at (2.8,0)  {\textbf{1. \code{emb}}\\ {\scriptsize 3 rows of \code{C}}};
+\node[shp,below=2pt of e]   {(B, 3, 10)};
+
+\node[box] (f)  at (5.7,0)  {\textbf{2. \code{flat}}\\ {\scriptsize 1 row of 30}};
+\node[shp,below=2pt of f]   {(B, 30)};
+
+\node[box] (h)  at (9.2,0)  {\textbf{3. hidden \code{h}}\\ {\scriptsize 200 detectors}};
+\node[shp,below=2pt of h]   {(B, 200)};
+
+\node[box] (lg) at (12.8,0) {\textbf{4. \code{logits}}\\ {\scriptsize raw scores}};
+\node[shp,below=2pt of lg]  {(B, 27)};
+
+\draw[->,thick] (x)  -- node[above,lbl]{\code{C[X]}} (e);
+\draw[->,thick] (e)  -- node[above,lbl]{\code{.view}\\{\scriptsize(B, -1)}} (f);
+\draw[->,thick] (f)  -- node[above,lbl]{\code{@ W1 + b1}\\{\scriptsize\code{tanh()}}} (h);
+\draw[->,thick] (h)  -- node[above,lbl]{\code{@ W2 + b2}\\{\scriptsize no tanh!}} (lg);
+\end{tikzpicture}
+\end{center}
+
+\textbf{Bridging Notebook 01 $\to$ PyTorch:} instead of a Python \code{for} loop over 200 \code{Neuron} objects, we pack all 200 neurons side-by-side as the 200 columns of \code{W1 (30, 200)} plus biases \code{b1 (200,)}. One line --- \code{torch.tanh(flat @ W1 + b1)} --- runs all 200 neurons on all \code{B} examples at once. We need this middle \textbf{hidden layer} because a single linear multiply can only add separate letter effects; combining letters (\code{q} + \code{u} $\to$ vowel) requires a nonlinear layer.
+
+\begin{lstlisting}
+def forward(params, X):
+    emb    = params["C"][X]                             # (B, 3) -> (B, 3, 10)
+    flat   = emb.view(X.shape[0], -1)                   # (B, 3, 10) -> (B, 30)
+    h      = torch.tanh(flat @ params["W1"] + params["b1"])  # (B, 200) in [-1, 1]
+    return h @ params["W2"] + params["b2"]              # (B, 27) raw logits (no softmax/detach!)
+\end{lstlisting}
+
+\begin{asked}{when we flatten to 30 numbers, how does the network know \code{0..9} is letter 1 and \code{10..19} is letter 2?}
+\textbf{It has no built-in concept of ``letter boundaries'' --- and it doesn't need one!} Each neuron simply multiplies 30 inputs by 30 weights ($w_0 x_0 + \dots + w_{29} x_{29} + b$). Across all 182,625 examples, changing letter 1 \emph{always} changes inputs \code{0..9}, changing letter 2 \emph{always} changes \code{10..19}, and letter 3 \emph{always} changes \code{20..29}. Gradient descent automatically tunes whichever weights help predict the next letter, so weights \code{0..9}, \code{10..19}, and \code{20..29} naturally specialize to letters 1, 2, and 3.
+\end{asked}
+
+\begin{asked}{how do we know Layer 2 outputs logits ($\ln\text{count}$) --- and is NLL the same as Cross-Entropy?}
+\textbf{At step 0, it doesn't!} Layer 2 just outputs 27 meaningless random numbers. \textbf{The loss function forces their meaning:} because \emph{we} feed those 27 numbers into \code{softmax} (\code{exp(z)/sum(exp(z))}) + cross-entropy, gradient descent trains the weights until Layer 2's outputs work as $\ln(\text{count})$. Feed the same layer into Notebook 01's hinge loss and it would learn signed margins instead.
+
+\textbf{NLL vs.\ Cross-Entropy:} for 1 true label $y$ per example, general cross-entropy ($-\sum_j q_j \log p_j$) collapses to $-\log p_y$ --- the \textbf{exact same number} as NLL! Only PyTorch's API differs: \code{F.cross\_entropy(logits, Y)} takes \textbf{raw logits} (and shifts by \code{z - z.max()} so \code{exp(100)} never overflows to \code{inf}), while \code{F.nll\_loss} expects pre-computed \code{log\_softmax}.
+\end{asked}
+
+\section{Two silent bugs at step 0 --- and how initialization fixes both}
+
+Before training a single step, an untrained model knows nothing, so it should guess uniformly ($p = 1/27$) and start at loss $\ln 27 \approx \mathbf{3.30}$. Instead, plain \code{torch.randn} starts at loss \textbf{25.88} with \textbf{69.8\%} of hidden \code{tanh} units pinned beyond $\pm 0.97$:
+
+\begin{itemize}
+\item \textbf{Bug 1 (confidently wrong, loss 25.88):} summing 200 random \code{h * W2} terms pushes initial logits to $\pm 25$ (\code{logit std} $\approx 12.5$). Softmax turns \code{[+22, -5, ...]} into $p \approx 10^{-12}$ on the true letter $\implies -\ln(10^{-12}) \approx 27$.
+  \textbf{Fix:} scale \code{W2 * 0.01} and set \code{b2 = 0} so initial logits sit near 0 (loss $\approx 3.31$). Don't set \code{W2 = 0}: tiny random noise breaks neuron symmetry!
+\item \textbf{Bug 2 (dead \code{tanh} units, 70\% stuck at $\pm 1$):} each pre-activation \code{hpre = flat @ W1 + b1} sums 30 independent variance-1 products $\implies \text{Var}=30 \implies \text{std}=\sqrt{30}\approx 5.5$. Beyond $\pm 2.5$, \code{tanh} is flat ($\tanh'(x)=1-\tanh^2(x)\approx 0$), killing backward gradients to \code{W1} and \code{C}.
+  \textbf{Fix:} divide \code{W1} by $\sqrt{30}$ (resets std to 1), then multiply by \code{tanh}'s \textbf{Kaiming gain $5/3$} (compensates for \code{tanh} squashing): \code{W1 * (5/3)/sqrt(30)} and \code{b1 * 0.01}.
+\end{itemize}
+
+\begin{center}
+\includegraphics[width=0.95\linewidth]{figures/03-mlp-init.pdf}
+\end{center}
+
+\begin{center}\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+parameter & shape & count & fixed initialization (\emph{multiply first, then set \code{requires\_grad = True}!})\\
+\midrule
+\code{C}  & \code{(27, 10)}  & 270    & \code{torch.randn((27, 10), generator=g)}\\
+\code{W1} & \code{(30, 200)} & 6,000  & \code{torch.randn((30, 200), generator=g) * (5 / 3) / (30 ** 0.5)}\\
+\code{b1} & \code{(200,)}    & 200    & \code{torch.randn((200,), generator=g) * 0.01}\\
+\code{W2} & \code{(200, 27)} & 5,400  & \code{torch.randn((200, 27), generator=g) * 0.01}\\
+\code{b2} & \code{(27,)}     & 27     & \code{torch.zeros((27,))} \quad (total: \textbf{11,897} params --- 45$\times$ smaller than a $27^3$ table)\\
+\bottomrule
+\end{tabular}
+\end{center}
+\textbf{PyTorch gotcha:} always multiply \code{* 0.01} \emph{before} setting \code{p.requires\_grad = True}. Doing \code{torch.randn(..., requires\_grad=True) * 0.01} creates a non-leaf tensor whose \code{.grad} is discarded! Also remember \code{p.grad = None} (never \code{0.0}) and update inside \code{with torch.no\_grad(): p -= lr * p.grad}.
+
+\section{Minibatch training, reading train vs.\ val, and what \code{C} learned}
+
+\begin{itemize}
+\item \textbf{Overfit 32 examples first:} before a long run, train 200 steps on \code{Xtr[:32]}. Loss drops $3.29 \to 0.26$ (not 0, because multiple names start from \code{...} with different first letters). If this fails, stop --- you have a bug!
+\item \textbf{Why 32-example minibatches + \code{lr} decay?} One exact gradient over 182,625 examples costs $5{,}700\times$ more work than 32 examples. A 32-example gradient is noisy but unbiased on average, so 50,000 fast steps win easily. Dropping \code{lr} from \code{0.1} $\to$ \code{0.01} at step 25,000 stops valley-floor bouncing and drops the curve sharply.
+\item \textbf{Reading \code{train} (2.09) vs.\ \code{val} (2.13):} when \code{train} $\approx$ \code{val}, the model is \textbf{underfitting} (scale up size/context/steps); only when \code{train} $\ll$ \code{val} is it \textbf{overfitting} (more data, smaller model, or weight decay).
+\end{itemize}
+
+\begin{center}
+\includegraphics[width=0.96\linewidth]{figures/03-mlp-train-emb.pdf}\\[-2pt]
+{\small Left: smoothed 50k-step training curve beating the 2.45 bigram floor. Right: 2D PCA of \code{C} (vowels blue, \code{.} and \code{q} orange). Sampled names: \code{carmah, amilli, khi, mili, deliah, jareen, nellara, kaleigh, quinn}.}
+\end{center}
+
+\begin{asked}{why did the printed loss jump around (\code{1.9} to \code{2.3}), and why can't we scale this MLP to GPT?}
+Each step prints the loss on \textbf{one random 32-example minibatch}: an easy batch (\code{an}, \code{el}) scores $\sim 1.9$, while the next batch with rare letters (\code{q}, \code{z}) scores $\sim 2.3$. Averaging 500 steps (plot above) reveals the smooth drop, and \code{val} measures all 22,655 examples at once with zero jitter.
+
+\textbf{Why Transformers replace this MLP in Stage 2:} (1) context length is hard-wired into \code{W1} (1,000 tokens $\implies$ $333\times$ wider \code{W1}), and (2) slots 1, 2, and 3 hit completely separate rows of \code{W1}, so patterns learned in slot 1 don't carry over to slot 2.
+\end{asked}
+
+\section{Test yourself (cover the right column)}
+
+{\small\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.37\linewidth}>{\raggedright\arraybackslash}p{0.60\linewidth}@{}}
+\toprule
+Why use \code{C (27, 10)} instead of raw IDs or one-hot? & Raw IDs invent fake order (\code{z=26a}); one-hot has zero sharing and explodes at 50k words. \code{C} clusters similar letters compactly.\\
+How does the MLP know \code{0..9} is letter 1? & It doesn't --- consistency across 182k examples makes gradient descent specialize weights \code{0..9}, \code{10..19}, \code{20..29}.\\
+Why does Layer 2 output logits (not arbitrary scores)? & The loss (\code{softmax} + cross-entropy) forces them to behave as $\ln(\text{count})$; change the loss, change what Layer 2 learns.\\
+Why does naive \code{randn} start at loss $\sim 26$? & Summing 200 random terms makes logits $\pm 25$; softmax assigns $\sim 10^{-12}$ to the true class ($\implies -\ln 10^{-12} \approx 27$).\\
+Why scale \code{W1} by \code{(5/3)/sqrt(30)}? & \code{/sqrt(30)} cancels the 30-way variance sum; \code{*(5/3)} offsets \code{tanh}'s squashing without pushing into flat $\pm 1$.\\
+Why \code{W2 * 0.01} instead of \code{W2 = 0}? & Both start logits near 0 (loss $\approx 3.30$), but tiny random noise breaks neuron symmetry.\\
+Why doesn't the 32-example overfit test reach 0.00? & Multiple names share the exact same \code{...} start context with different first letters (floor $\approx 0.25$).\\
+\code{train = 2.09}, \code{val = 2.13}: underfit or overfit? & \textbf{Underfitting} (\code{train} $\approx$ \code{val}) --- make the model wider, give longer context, or train longer.\\
+\bottomrule
+\end{tabular}}
+\end{document}
