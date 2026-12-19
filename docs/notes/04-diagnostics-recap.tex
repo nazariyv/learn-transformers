@@ -1,0 +1,173 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,array,enumitem,graphicx,listings}
+\usepackage[margin=1.9cm,top=1.6cm,bottom=1.7cm]{geometry}
+\usepackage{tikz}
+\usepackage[most]{tcolorbox}
+\usetikzlibrary{arrows.meta,positioning}
+\definecolor{ink}{HTML}{1F4E9C}
+\definecolor{ask}{HTML}{B5471B}
+\definecolor{soft}{HTML}{F3F5F9}
+\usepackage[colorlinks,linkcolor=ink,urlcolor=ink]{hyperref}
+\hypersetup{pdftitle={Notebook 04 recap: looking inside training (and breaking it)}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4pt plus 1pt}
+\setlist{nosep,leftmargin=1.4em}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,keepspaces=true,commentstyle=\color{black!55},
+  language=Python,backgroundcolor=\color{soft},frame=none,aboveskip=5pt,belowskip=5pt,xleftmargin=4pt,showstringspaces=false}
+\newtcolorbox{asked}[1]{enhanced,breakable=false,colback=ask!5,colframe=ask,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=3pt,bottom=3pt,
+  fonttitle=\bfseries\small,title={Key insight: #1},before skip=5pt,after skip=5pt}
+\newtcolorbox{core}{enhanced,colback=ink!5,colframe=ink,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newcommand{\code}[1]{\texttt{#1}}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{0pt}{9pt plus 2pt}{3pt}{\large\bfseries\color{ink}}}
+\makeatother
+
+\begin{document}
+{\LARGE\bfseries Notebook 04 recap: diagnostics, init \& normalization}\\[2pt]
+{\small\color{black!60} Reminder sheet for \code{stage1/04\_diagnostics.ipynb}. Plots come from your 10/50-layer propagation test and all six 5-layer lab runs.}
+
+\begin{core}
+\textbf{The notebook in five lines}
+\begin{enumerate}
+\item Any scaling mistake compounds exponentially with depth $L$: $(n\sigma^2)^L$ either explodes into dead $\pm 1$ \code{tanh} units or collapses to 0.
+\item \textbf{Kaiming init} sets weight std $\sigma = \text{gain}/\sqrt{\text{fan\_in}}$ (\code{tanh} gain $= 5/3$, \code{ReLU} gain $= \sqrt{2}$) so signal std stays steady across 50+ layers.
+\item \textbf{Normalization} acts as a live thermostat during training: \textbf{BatchNorm} normalizes each column (across the batch); Transformers use \textbf{LayerNorm} / \textbf{RMSNorm} (across each token's own row).
+\item A \textbf{4-panel diagnostic cockpit} (activations, gradients, update ratio, loss) tells you \emph{why} a run fails instead of guessing.
+\item Target \textbf{update ratio} $\log_{10}(\text{std}(\text{lr}\cdot\text{grad})/\text{std}(w)) \approx \mathbf{-3}$ ($\sim 0.1\%$ weight change per step): near $-1$ explodes, near $-5$ crawls.
+\end{enumerate}
+\end{core}
+
+\section{Why deep networks die without Kaiming initialization}
+
+One neuron computes $y = x_1 w_1 + \dots + x_n w_n$, where $n = \text{fan\_in}$ (how many inputs enter the neuron). When inputs and weights are independent with mean 0 and weights have std $\sigma$, cross-terms $x_i w_i x_j w_j$ average to 0, leaving:
+\[
+\operatorname{Var}(y) \;=\; n\,\sigma^2\,\operatorname{Var}(x)
+\qquad\Longrightarrow\qquad
+\text{after } L \text{ layers: }\; \operatorname{Var}(y_L) = (n\sigma^2)^L \operatorname{Var}(x_0).
+\]
+Unless $n\sigma^2 = 1$ ($\sigma = 1/\sqrt{n}$), variance blows up or vanishes exponentially!
+Because \code{tanh} squashes std $1.0 \to 0.63$, we multiply by a \textbf{gain} tuned to the activation: \textbf{$5/3$} for \code{tanh}, and \textbf{$\sqrt{2}$} for \code{ReLU} (which zeroes out the negative half, halving variance):
+\[
+\sigma_{\text{Kaiming}} \;=\; \frac{\text{gain}}{\sqrt{\text{fan\_in}}}.
+\]
+
+\begin{center}
+\includegraphics[width=0.96\linewidth]{figures/04-diag-propagate.pdf}
+\end{center}
+
+\begin{center}\small
+\begin{tabular}{@{}p{2.9cm}p{4.3cm}p{8.4cm}@{}}
+\toprule
+weight std $\sigma$ & after 10 \code{tanh} layers & what went wrong (or right)\\
+\midrule
+$\sigma = 1.0$ (naive) & std pins near \code{0.96} & inputs hit $\pm 10$ $\implies$ almost every neuron dead at $\pm 1$\\
+$\sigma = 0.03$ (small) & collapses to \code{0.00} in 3 layers & signal shrinks away before reaching deep layers\\
+$\sigma = 1/\sqrt{n}$ & fades \code{0.63 $\to$ 0.22} (\code{0.08} at 50) & each \code{tanh} squashes a bit; deep layers turn nearly linear\\
+$\sigma = \frac{5/3}{\sqrt{n}}$ (Kaiming) & locks at \code{$\sim 0.65$} even at 50 & signal stays alive and sloped at any depth\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{asked}{remember the two propagation bugs from Exercise 1}
+In \code{propagate()}, each layer's output \textbf{must overwrite \code{x}} (\code{x = (x @ W).tanh()}) so layer $k+1$ reads layer $k$'s output (not the original input), and you append \textbf{\code{x.std().item()}} (one scalar float per layer, not the whole \code{(1000, 100)} tensor!).
+\end{asked}
+
+\section{Normalization: BatchNorm, LayerNorm, and RMSNorm}
+
+Kaiming init only fixes \textbf{step 0}; as training moves weights around, pre-activations can drift back into \code{tanh}'s dead zone. Normalization installs a live thermostat right before every nonlinearity:
+\[
+\hat{x} \;=\; \frac{x - \text{mean}}{\sqrt{\text{variance} + \epsilon}},
+\qquad\qquad
+y \;=\; \gamma\,\hat{x} + \beta
+\]
+\begin{itemize}
+\item \textbf{$\epsilon = 10^{-5}$} prevents dividing by 0; learnable \textbf{$\gamma$} (init 1) and \textbf{$\beta$} (init 0) let gradient descent stretch or shift any neuron if the task actually prefers it.
+\item \textbf{Running stats in BatchNorm:} at eval/generation time you may run 1 single example ($B=1$), which has no batch variance. During training, BatchNorm keeps a moving average (\code{0.9 * old + 0.1 * batch}) and freezes it when \code{self.training = False}.
+\item \textbf{PyTorch variance detail:} BatchNorm normalizes the batch using \textbf{biased} variance (\code{unbiased=False}, dividing by $B$), but updates \code{running\_var} using \textbf{unbiased} variance (\code{unbiased=True}, dividing by $B-1$).
+\end{itemize}
+
+\begin{lstlisting}
+class BatchNorm1d:
+    def __call__(self, x):
+        if self.training:
+            mean = x.mean(0, keepdim=True)                        # (1, dim) per-neuron mean
+            var  = x.var(0, unbiased=False, keepdim=True)         # (1, dim) biased var for norm
+            with torch.no_grad():
+                self.running_mean = 0.9 * self.running_mean + 0.1 * mean.squeeze(0)
+                self.running_var  = 0.9 * self.running_var  + 0.1 * x.var(0, unbiased=True)
+        else:
+            mean, var = self.running_mean, self.running_var       # frozen stats at eval time
+        xhat = (x - mean) / torch.sqrt(var + self.eps)
+        self.out = self.gamma * xhat + self.beta
+        return self.out
+\end{lstlisting}
+
+\textbf{Why Transformers switched from BatchNorm to LayerNorm / RMSNorm:} BatchNorm couples examples in a batch together (padding in variable-length sentences contaminates batch stats, and $B=1$ generation breaks without running stats). Transformers normalize each token's \textbf{own row} (\code{dim=-1}) completely independently:
+
+\begin{center}\small
+\begin{tabular}{@{}lllll@{}}
+\toprule
+layer & normalizes across & subtracts mean? & couples batch / needs \code{eval()}? & used in\\
+\midrule
+\textbf{BatchNorm} & each \textbf{column} (\code{dim=0}) & yes & yes (tracks \code{running\_mean/var}) & older CNNs\\
+\textbf{LayerNorm} & each \textbf{row} (\code{dim=-1}) & yes & \textbf{no} (identical in train \& eval) & GPT-2\\
+\textbf{RMSNorm}   & each \textbf{row} (\code{dim=-1}) & \textbf{no} ($\div\,\text{RMS}$) & \textbf{no} (faster, fewer ops) & Llama / DeepSeek\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{The 4-panel diagnostic cockpit}
+
+A loss curve alone tells you \emph{that} training broke, never \emph{why}. Track four gauges together:
+\begin{enumerate}
+\item \textbf{Activations at init (\code{act\_stats}):} \code{mean}, \code{std}, and saturated fraction \code{(t.abs() > 0.97).float().mean()}. Healthy: steady std ($\sim 0.65$) across all layers and low saturation ($\sim 5\text{--}10\%$).
+\item \textbf{Gradients at init (\code{dL/dh}):} spread of backward gradients reaching each \code{tanh} layer. Healthy: all layers stacked at roughly the same width (layer 1 $\approx$ layer 5, not $28\times$ off!).
+\item \textbf{Update ratio (\code{update\_ratio}):} $\log_{10}\!\bigl(\text{std}(\text{lr}\cdot p.\text{grad}) / \text{std}(p.\text{data})\bigr)$ using tensor \code{.log10()} (so zero gradient returns $-\infty$ cleanly instead of crashing \code{math.log10}).
+  \textbf{Rule of thumb: target $\approx \mathbf{-3}$} (each step nudges weights by $\sim 10^{-3} = 0.1\%$ of their size). Near \code{-1} ($10\%$) explodes; near \code{-5} ($0.001\%$) crawls.
+\item \textbf{Training loss} (smoothed per 50 steps): confirms the network actually descends below random guessing ($3.30$).
+\end{enumerate}
+
+\section{The 6 experiments --- diagnosing broken runs by sight}
+
+\begin{center}
+\includegraphics[width=0.97\linewidth]{figures/04-diag-runs.pdf}
+\end{center}
+
+\begin{center}\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{5.7cm}>{\raggedright\arraybackslash}p{1.0cm}>{\raggedright\arraybackslash}p{4.0cm}@{}}
+\toprule
+Run & what changed & what the plots scream & loss & exact fix\\
+\midrule
+\textbf{1. Healthy} & Kaiming, \code{lr=0.1} & std $\sim 0.65$, 5--25\% sat, balanced grads, update ratio $\approx -3$ & \textbf{2.30} & baseline!\\
+\textbf{2. Naive} & $\sigma = 1.0$ & \textbf{72--84\%} sat at $\pm 1$; grads grow $27\times$ from L5 $\to$ L1 & 2.65 & use Kaiming init (or add norm)\\
+\textbf{3. No gain} & $\sigma = 1/\sqrt{n}$ & std sinks $0.65 \to 0.33$ across 5 layers ($0.08$ at 50!) & 2.33 & multiply by activation gain ($5/3$)\\
+\textbf{4. High \code{lr}} & \code{lr=2.0} & update ratio spikes into \textbf{$-1$} (10\%+ steps!); \code{W1} grads drop to 0 & \textbf{16.3} & lower \code{lr} by $20\times$ (into $-3$)\\
+\textbf{5. Low \code{lr}} & \code{lr=0.001} & clean curves, but update ratio sits at \textbf{$-5$} (crawling) & 2.98 & raise \code{lr} by $10^2=100\times$ ($\to 0.1$)\\
+\textbf{6. Naive+BN} & $\sigma=1$ + BN & BN rescues sat ($84\% \to 3.7\%$) and grad ratio ($27\times \to 2\times$); low ud ($-3.7$) & 2.42 & BN saves bad init, good init still wins\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{asked}{how to read the right learning rate straight off the update-ratio plot}
+Because \code{step = lr * grad}, multiplying \code{lr} by $10^k$ shifts every update-ratio curve vertically by $+k$! In Run 5 (\code{lr=0.001}), the curve sat at \textbf{$-5$} instead of \textbf{$-3$} (a gap of $+2$) $\implies$ multiply \code{lr} by $10^2 = 100 \implies \mathbf{0.1}$ (Run 1's exact sweet spot) without guessing!
+\end{asked}
+
+\textbf{What Transformers add next (Stage 2):} besides LayerNorm, deep Transformers add a \textbf{residual connection} \code{x = x + layer(norm(x))}. Because \code{+} copies gradients unchanged during backprop, this builds a direct gradient highway from the loss straight back to layer 1.
+
+\section{Test yourself (cover the right column)}
+
+{\small\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.37\linewidth}>{\raggedright\arraybackslash}p{0.60\linewidth}@{}}
+\toprule
+Why does $\sigma = 1/\sqrt{n}$ need a gain of $5/3$ for \code{tanh}? & \code{tanh} shrinks std $1.0 \to 0.63$ each layer; without $5/3$, signal decays to 0.08 after 50 layers so deep layers turn linear.\\
+What is the Kaiming gain for \code{ReLU}, and why? & $\sqrt{2}$ --- \code{ReLU} zeroes out the negative half of inputs, halving variance; $\sqrt{2}$ doubles variance back to 1.\\
+Why do BatchNorm layers keep \code{running\_mean/var}? & At eval/generation time you often run 1 example ($B=1$), which has no batch variance.\\
+Why does LayerNorm beat BatchNorm for text? & Normalizes each token's own row (\code{dim=-1}): zero batch coupling, works at $B=1$, no \code{eval()} stats mismatch.\\
+What does RMSNorm drop compared to LayerNorm? & Mean subtraction (and bias): divides directly by $\sqrt{\text{mean}(x^2)}$ --- faster and equally strong (Llama/DeepSeek).\\
+Why does \code{update\_ratio} use tensor \code{.log10()}? & \code{math.log10(0)} crashes with \code{ValueError}; tensor \code{.log10()} cleanly returns \code{-inf} when a gradient is 0.\\
+Update ratio sits at $-5$ with \code{lr=0.001}. New \code{lr}? & Target is $-3$ (shift of $+2$ in $\log_{10}$) $\implies$ multiply \code{lr} by $10^2 = 100 \implies \mathbf{0.1}$.\\
+If BatchNorm rescues $\sigma=1$ in Run 6, why care about init? & Even with BN, bad weights give lower update ratios ($-3.6$) and worse loss (2.42 vs.\ 2.30) because weights are oversized.\\
+\bottomrule
+\end{tabular}}
+\end{document}

@@ -51,6 +51,17 @@ This will feel familiar from quant work. Train a grid of model sizes and token c
 - **Mixture of experts:** add MoE layers to your model and deal with load balancing (DeepSeek-V3 paper).
 - **Interpretability:** train sparse autoencoders on your own model's activations.
 
+## What separates intermediate from expert (and where you build it)
+
+Stage 1 kills the black box (autograd, loss, embeddings, init, normalization, gradients) in 15-second CPU runs so nothing later feels like magic. Here is the gap between **solid intermediate** (after Stage 1) and **genuine expert** in modern deep learning / LLMs — and where each piece lives in this plan:
+
+1. **Modern architectures** — Self-attention, RoPE, RMSNorm, SwiGLU, GQA, and Mixture of Experts (MoE + load balancing). *(Stages 2, 3, and 6.)*
+2. **Real optimization at scale** — `AdamW` / `Muon`, warmup + cosine/WSD schedules, gradient clipping & accumulation, mixed precision (`bf16`/`fp8`), and diagnosing loss spikes on multi-billion-token runs. *(Stages 2 and 3.)*
+3. **GPU systems & inference** — HBM vs. SRAM bottlenecks, why FlashAttention is fast, `torch.compile`, KV-caching, quantization (`int8`/`int4`), Triton kernels, and multi-GPU parallelism (DDP / FSDP / tensor parallel). *(Stages 3 and 6.)*
+4. **Data & scaling laws** — Chinchilla compute-optimal tradeoffs, μP (tuning hyperparameters on a tiny model so they transfer to a 70B model), and data filtering/mixtures (often bigger gains than architecture tweaks!). *(Stage 4.)*
+5. **Post-training & RL** — SFT, LoRA, DPO, and verifiable-reward RL (GRPO — how reasoning models like R1 are trained), plus building trustworthy, leak-free eval harnesses. *(Stage 5.)*
+6. **Battle scars** — debugging real runs on real datasets where nothing crashes, loss just silently plateaus `0.15` too high. You can't get that from toy notebooks; you get it by training real models on your 5090.
+
 ## Resources
 
 - **Stanford CS336 (Language Modeling from Scratch):** the assignments are public and cover almost exactly this path: tokenizer, transformer, systems, scaling, data, alignment. If you want one structured course to follow, use this one.
