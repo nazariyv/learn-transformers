@@ -18,7 +18,7 @@ You can also open the notebooks in VS Code (pick the `.venv` Python as the kerne
 - The cell after it **checks your answer**: ✅ means move on, ❌ tells you what's wrong.
 - Stuck? Open the **▸ Hint** under the exercise. Still stuck? Ask Claude about that exercise.
 - Don't open `stage1/checks.py`. It contains the answers.
-- In **05c**, make a prediction and write a reason before running the check. Keep your first answer so you can compare it with the measured change. The [printable worksheet](docs/notes/05c-backprop-worksheet.pdf) has worked answers on page 4.
+- In **05c**, make a prediction and write a reason before running the check. Keep your first answer so you can compare it with the measured change. The [standalone worksheet](docs/notes/05c-backprop-worksheet.pdf) walks through the first example and has worked answers on page 6.
 
 ## The path
 

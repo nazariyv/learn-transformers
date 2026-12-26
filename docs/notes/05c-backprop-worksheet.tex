@@ -5,7 +5,7 @@
 \usepackage[scale=.94]{tgheros}
 \usepackage{microtype,amsmath,amssymb,array,tabularx,booktabs}
 \usepackage[table]{xcolor}
-\usepackage{fancyhdr,tikz}
+\usepackage{fancyhdr,tikz,lastpage}
 \usetikzlibrary{arrows.meta,positioning,calc}
 \usepackage[margin=19mm,top=15mm,bottom=21mm,footskip=11mm]{geometry}
 \usepackage[hidelinks,pdftitle={05c - Backprop by prediction},pdfsubject={Worksheet and worked answers for Stage 1}]{hyperref}
@@ -31,7 +31,7 @@
 \fancyhf{}
 \renewcommand{\headrulewidth}{0pt}
 \fancyfoot[L]{\sffamily\small\color{muted}Learn Transformers\enspace / \enspace Stage 1\enspace / \enspace 05c}
-\fancyfoot[R]{\sffamily\small\color{muted}Backprop by prediction\hspace{14pt}\textbf{\color{blue}\thepage\ of 4}}
+\fancyfoot[R]{\sffamily\small\color{muted}Backprop by prediction\hspace{14pt}\textbf{\color{blue}\thepage\ of \pageref*{LastPage}}}
 \newcolumntype{Y}{>{\centering\arraybackslash}X}
 \newcommand{\code}[1]{\texttt{#1}}
 \newcommand{\pagehead}[3]{%
@@ -50,74 +50,168 @@
   \textbf{\color{rust}#1}\enspace #2}}\par\endgroup}
 \newcommand{\ans}[2]{\par\vspace{4pt}{\sffamily\bfseries\color{blue}\textcolor{rust}{#1}\hspace{7pt}#2\par}\nopagebreak}
 
+\newcommand{\subhead}[1]{\par\medskip{\sffamily\bfseries\color{blue}#1\par}}
 \begin{document}
-\pagehead{WORKSHEET \enspace / \enspace 1}{Follow a single nudge}{Predict on paper first. Keep page 4 aside until you've written down your reasons.}
+\pagehead{WORKSHEET \enspace / \enspace 1}{What changes if I nudge one number?}{When we train a model, we try to lower a score called the loss. Backpropagation works backwards from that score to find how sensitive it is to each input. Let's check by moving one number.}
 
-\problem{01}{Can both outputs move while the loss stays still?}
-Let $\hat x=[2s,-2s]$ and $L=3\hat x_0+q\hat x_1$. Increase $s$ from $0.50$ to $0.51$. The outputs move by $+0.02$ and $-0.02$. How much does each term add to the change in loss?
+\problem{01}{One scale changes two outputs}
+Start with two fixed numbers, $2$ and $-2$. Multiply both by $0.50$. The two results are $1$ and $-1$. Now try $0.51$ instead. One result goes up and the other goes down.
 
-{\renewcommand{\arraystretch}{1.60}
+The multiplier is the \textbf{scale} $s$. We call the pair of results $\hat x$ (read \emph{x-hat}). We count from zero, so $\hat x_0$ means the first output and $\hat x_1$ means the second.
+
+{\renewcommand{\arraystretch}{1.42}
+\begin{tabularx}{\linewidth}{lYYY}
+\rowcolor{sky}\thd{Quantity} & \thd{Before} & \thd{After} & \thd{Change}\\
+Scale $s$ & $0.50$ & $0.51$ & $+0.01$\\\hline
+First output $\hat x_0=2s$ & $2\times 0.50=1.00$ & $2\times 0.51=1.02$ & $+0.02$\\\hline
+Second output $\hat x_1=-2s$ & $-2\times 0.50=-1.00$ & $-2\times 0.51=-1.02$ & $-0.02$\\\hline
+\end{tabularx}}
+
+\vfill
+\subhead{How do the two outputs affect one score?}
+To compute the \textbf{loss} $L$ in this example, multiply each output by a number called its \textbf{weight}, then add the results. The first weight is always $3$. We choose the second weight and call it $q$. Start with $q=1$.
+\[
+ L=\underbrace{3\,\hat x_0}_{\text{first contribution}}+
+   \underbrace{q\,\hat x_1}_{\text{second contribution}}
+\qquad
+\begin{aligned}
+ \text{Before}\quad L &= 3\times 1.00+1\times(-1.00)=2.00\\
+ \text{After}\quad L &= 3\times 1.02+1\times(-1.02)=2.04
+\end{aligned}
+\]
+The first contribution rose by $3\times 0.02=0.06$. The second fell by $1\times 0.02=0.02$. Together they raised the loss by $0.04$.
+
+\vfill
+\subhead{How sensitive is the loss to the scale?}
+The symbol $\Delta$ means \textbf{after minus before}. Divide the change in the loss, $\Delta L$, by the change in the scale, $\Delta s$, to get the slope.
+\[
+ \text{slope}=\frac{\Delta L}{\Delta s}
+ =\frac{2.04-2.00}{0.51-0.50}=\frac{0.04}{0.01}=4
+\]
+Here the loss changes in a straight line with $s$. A slope of $4$ means that every $0.01$ increase in $s$ raises $L$ by $0.04$. For a curve, we use smaller and smaller steps to find the slope at a point.
+
+\vfill
+\subhead{Your turn · Can both outputs move while the loss stays still?}
+Repeat the \emph{same} move from $s=0.50$ to $s=0.51$ twice. Hold $q$ at $3$ for the first run and at $5$ for the second. The first row shows the worked example.
+
+{\renewcommand{\arraystretch}{1.65}
 \begin{tabularx}{\linewidth}{cYYYY}
 \rowcolor{sky}\thd{Weight $q$} & \thd{Change in $3\hat x_0$} & \thd{Change in $q\hat x_1$} & \thd{Total $\Delta L$} & \thd{Slope $\Delta L/\Delta s$}\\
 1 & $+0.06$ & $-0.02$ & $+0.04$ & $+4$\\\hline
 3 &&&&\\\hline
 5 &&&&\\\hline
 \end{tabularx}}
-\writein{What stays fixed when $q$ changes?}
-\ruled
-
-\vfill
-\problem{02}{Trace one weight through two examples}
-The layer computes $O=XW$. The upstream gradient $G$ (\code{dout} in the notebook) tells you how sensitive the loss is to each entry of $O$. Use $L=\sum_{i,j}G_{ij}O_{ij}$ with $G$ fixed. Indices start at zero.
-\[
-X=\begin{bmatrix}1&2\\3&-1\end{bmatrix}\qquad
-W=\begin{bmatrix}2&-1\\\textcolor{rust}{\mathbf{4}}&3\end{bmatrix}\qquad
-G=\begin{bmatrix}3&-2\\5&4\end{bmatrix}
-\]
-Raise only $W_{1,0}$ from $4$ to $4.01$. Fill in all four changes, including zeros.
-\[
-\Delta O=\begin{bmatrix}
-\blank{16mm}&\blank{16mm}\\[8pt]
-\blank{16mm}&\blank{16mm}
-\end{bmatrix}
-\qquad\Delta L=\blank{22mm}\qquad
-\frac{\partial L}{\partial W_{1,0}}=\blank{22mm}
-\]
-\writein{Which two products use this weight?}
-\writein{Generalize to one entry of $dW$, then write the matrix expression.}
-\ruled
-
-\vfill
-\problem{03}{A softmax bug that survives a row-sum check}
-\callout{My mistake in 05b}{I summed down the batch. The tensor had the expected shape, but its first row of probabilities added up to 0.839. Here both rules pass the initial check.}
-Let $C$ contain the exponentiated logits. $P$ divides each entry by its column sum and $Q$ divides it by its row sum. Only the second context changes.
-\[
-C_{\rm before}=\begin{bmatrix}3&1\\1&3\end{bmatrix}
-\quad\longrightarrow\quad
-C_{\rm after}=\begin{bmatrix}3&1\\\textcolor{rust}{\mathbf{5}}&3\end{bmatrix}
-\qquad P_{0,0}^{\rm after}=\blank{16mm}\qquad Q_{0,0}^{\rm after}=\blank{16mm}
-\]
-\writein{Which rule keeps the contexts independent? How did you tell?}
+\writein{What does changing $q$ affect? What stays the same?}
 \ruled
 
 \newpage
-\pagehead{WORKSHEET \enspace / \enspace 2}{Separate the paths}{For each experiment, mark the quantity that changes and the quantities you hold fixed.}
+\pagehead{WORKSHEET \enspace / \enspace 2}{Which outputs use this weight?}{Page 1 followed two numbers. Now we'll do the same thing with a small table.}
 
+\problem{02}{Read a gradient as a table of slopes}
+On page 1, if we moved the first output alone by $0.01$, the loss would rise by $0.03$. Its slope is $3$. With $q=1$, the slope for the second output is $1$. Together, $[3,1]$ is the \textbf{gradient} of the loss with respect to the two outputs.
+
+We call this the \textbf{upstream gradient} because it comes from the calculation \emph{after} the outputs. The notebook calls it \code{dout}. It tells us how much each output matters to the loss.
+
+\callout{Two different questions}{How far did the outputs move? On page 1, $[+0.02,-0.02]$. How sensitive was the loss to them? For $q=1$, the slopes were $[3,1]$. Multiply matching entries and add.}
+
+\vfill
+\subhead{The calculation}
+Each row of the input table $X$ holds one example. Each column of the weight table $W$ tells us how to combine the two numbers in that row to make one output. The same weights apply to both examples.
+\[
+ X=\begin{bmatrix}1&2\\3&-1\end{bmatrix}
+ \qquad W=\begin{bmatrix}2&-1\\\textcolor{rust}{\mathbf{4}}&3\end{bmatrix}
+ \qquad \text{output table }O=XW
+\]
+Count rows and columns from zero. The two numbers below a letter tell you \emph{row, then column}. For instance, $W_{1,0}$ is the highlighted $4$ in the second row, first column.
+
+To get the top-left output, multiply the first row of $X$ by the first column of $W$ entry by entry and add. That gives $O_{0,0}=1(2)+2(4)=10$. Which other output uses the $4$?
+
+\vfill
+\subhead{Your turn · Raise only the highlighted weight from 4 to 4.01}
+As on page 1, the loss is a weighted sum of outputs. The table $G$ is the upstream gradient. Each entry gives the loss slope for the corresponding output. The $-2$ in the top right means that raising just that output by $0.01$ lowers the loss by $0.02$. Fill in the four output changes in $\Delta O$, including zeros.
+\[
+G=\begin{bmatrix}3&-2\\5&4\end{bmatrix}
+\qquad
+\Delta O=\begin{bmatrix}
+\blank{17mm}&\blank{17mm}\\[10pt]
+\blank{17mm}&\blank{17mm}
+\end{bmatrix}
+\]
+\writein{Which two products use the highlighted weight?}
+\writein{Multiply each change by the matching slope in $G$ and add. What is $\Delta L$?}
+\writein{Divide by $0.01$. What is the slope for the highlighted weight?}
+
+\vfill
+\subhead{From one entry to the whole gradient}
+We write $\partial L/\partial W_{1,0}$ for the slope you just found. The $\partial$ means we varied that entry while holding the other weights fixed. The table of all such slopes is called $dW$.
+
+\writein{For any weight, which column of $X$ and which column of $G$ do you need?}
+\writein{Can you write $dW$ as one matrix multiplication?}
+\ruled
+
+\newpage
+\pagehead{WORKSHEET \enspace / \enspace 3}{Which examples affect each other?}{Imagine a model predicting the next letter of two different words. Each row is a separate prediction.}
+
+\problem{03}{A softmax mistake that passes the first check}
+A \textbf{logit} is the raw score the model gives a possible next letter. To get probabilities, \textbf{softmax} first turns each score into a positive number using the exponential function (\code{exp} in Python). We've done this step for you. The resulting table $C$ has one row per word and one column per possible letter.
+
+Now we need to divide. Rule $P$ divides each entry by its \emph{column} sum. Rule $Q$ divides each entry by its \emph{row} sum. Which rule makes sense for predicting the next letter?
+
+\callout{My mistake in 05b}{I checked the size of the table, then discovered that the probabilities in the first row added up to $0.839$. Here even a check that each row sums to 1 can miss the mistake.}
+\[
+C_{\rm before}=\begin{bmatrix}3&1\\1&3\end{bmatrix}
+\qquad\longrightarrow\qquad
+C_{\rm after}=\begin{bmatrix}3&1\\\textcolor{rust}{\mathbf{5}}&3\end{bmatrix}
+\]
+Imagine the first word starts with \emph{ca}, and the first column stands for the letter \emph{t}. The top-left entry asks how likely \emph{t} is to come next. Both rules initially give $3/4=0.75$.
+
+Replace \emph{only the second word}. Its first number changes from $1$ to $5$. Recompute the top-left probability under each rule.
+\[
+P_{0,0}^{\rm after}=\blank{28mm}\qquad\qquad Q_{0,0}^{\rm after}=\blank{28mm}
+\]
+\writein{Should the first word's prediction change? Which rule would you choose?}
+\writein{Why did checking the original row sums miss the mistake?}
+\ruled
+
+\vfill
 \problem{04}{A single logit and a shared bias}
-\callout{My question in 05b}{Why multiply by $1/B$? Compare two reductions on the same pair of examples.}
-One correct letter has probability $0.75$. For this example alone, the slope of cross-entropy with respect to the correct logit is $0.75-1=-0.25$. Duplicate the example. A shared bias $b$ increases the correct logit of \emph{both} rows by the same amount.
+\textbf{Cross-entropy} gives a smaller loss when the correct letter gets a higher probability. For one example, the loss slope for a letter's logit is its probability minus 1 if it's the correct letter, and just its probability otherwise. You'll use this rule again in Exercise 7.
+
+Suppose the correct letter has probability $0.75$. Its logit slope is $0.75-1=-0.25$.
+
+Copy the example so we have two identical rows. A group of examples is a \textbf{batch}. Its size is $B$, so here $B=2$. Call the individual losses $L_0$ and $L_1$.
+
+\callout{My question in 05b}{Where does $1/B$ come from? We can add the losses or take their mean. Taking the mean divides the sum by the number of examples.}
+
+A \textbf{bias} $b$ is a number added to a score. Here the same $b$ is added to the correct letter's logit in both rows. Try two changes separately. First, raise only the final logit in row 0. Then start over and raise $b$, moving both logits together. Find the loss slope for each change.
 
 {\renewcommand{\arraystretch}{1.75}
 \begin{tabularx}{\linewidth}{lYY}
-\rowcolor{sky}\thd{Loss} & \thd{Slope for row 0's logit only} & \thd{Slope for the shared bias}\\
-$(L_0+L_1)/2$ &&\\\hline
-$L_0+L_1$ &&\\\hline
+\rowcolor{sky}\thd{Loss} & \thd{Row 0's logit only} & \thd{Shared bias $b$}\\
+Mean $(L_0+L_1)/2$ &&\\\hline
+Sum $L_0+L_1$ &&\\\hline
 \end{tabularx}}
-\writein{Which reduction preserves the bias update when you duplicate the data?}
+\writein{Which choice keeps the bias slope at $-0.25$ after copying the example? Why?}
+\ruled
 
-\vfill
-\problem{05a}{LayerNorm from the middle of the graph}
-Take one row $x=[1,2,3]$. Subtract its mean to get $d=[-1,0,1]$, called \code{diff} in 05b. Let $v$ be the mean of the three squared entries of $d$. Choose $\epsilon=1/3$ here so the scale $s=1/\sqrt{v+\epsilon}$ starts at 1. The loss reads the first normalized entry, $L=d_0s$.
+\newpage
+\pagehead{WORKSHEET \enspace / \enspace 4}{When the scale depends on the input}{On page 1 we chose the scale. Now we calculate it from the same numbers it multiplies.}
+
+\problem{05a}{Follow two paths through LayerNorm}
+\textbf{LayerNorm} first subtracts a row's average from every entry, then scales the results using their spread. We'll use one row and stop there. Start with the input $x=[1,2,3]$.
+
+{\renewcommand{\arraystretch}{1.55}
+\begin{tabularx}{\linewidth}{lXl}
+\rowcolor{sky}\thd{Quantity} & \thd{How to get it} & \thd{Starting value}\\
+Mean & Average the three inputs. & $(1+2+3)/3=2$\\\hline
+Centered row $d$ & Subtract the mean from each input. & $[-1,0,1]$\\\hline
+Variance $v$ & Average the squares of the centered entries. & $(1+0+1)/3=2/3$\\\hline
+Scale $s$ & Add $1/3$, take the square root, then invert. & $1/\sqrt{2/3+1/3}=1$\\\hline
+\end{tabularx}}
+
+The added constant keeps the denominator away from zero. We chose $1/3$ to make the arithmetic easy. In the notebook, $d$ is called \code{diff} and $s$ is called \code{inv\_std}.
+
+For this exercise, take the first scaled output as the loss, $L=d_0s$. The first centered entry $d_0$ enters the product directly. It also helps determine the scale, as do the other two entries.
 
 \begin{center}
 \begin{tikzpicture}[x=1cm,y=1cm,>=Stealth,thick,
@@ -130,51 +224,55 @@ Take one row $x=[1,2,3]$. Subtract its mean to get $d=[-1,0,1]$, called \code{di
 \draw[->,blue] (d.north) -- ++(0,.48) -| (l.north);
 \node[lab,above] at (5.3,.79) {direct use of $d_0$};
 \draw[->,rust] (d.east) -- ++(.5,0) |- (v.west);
-\draw[->,rust] (v.east) -- (s.west);
 \draw[->,rust] (s.east) -- ++(.56,0) |- (l.west);
+\draw[->,rust] (v.east) -- (s.west);
 \node[lab,below] at (5.4,-.83) {all three entries affect the variance};
 \end{tikzpicture}
 \end{center}
 
-Treat the entries of $d$ as independent controls for now. Work out each slope. At the starting point, increasing $v$ by a tiny $h$ changes $s$ by about $-h/2$.
+Treat the entries of $d$ as numbers you can adjust independently. First hold the scale fixed. Then hold only the first factor in $L=d_0s$ fixed at $-1$, letting all three entries affect the scale. Finally, let both paths operate.
 
-{\renewcommand{\arraystretch}{1.54}
+\callout{Two slopes to use}{For any centered entry, the variance slope is twice that entry divided by 3 because we square and average. The slope of $s$ for $v$ is $-1/2$ here. Multiply the slopes along a path. Add contributions from separate paths.}
+
+{\renewcommand{\arraystretch}{1.65}
 \begin{tabularx}{\linewidth}{lYYY}
 \rowcolor{sky}\thd{What can move?} & $\partial L/\partial d_0$ & $\partial L/\partial d_1$ & $\partial L/\partial d_2$\\
 Direct path only, $s$ fixed at 1 &&&\\\hline
-Variance only, left factor fixed at $-1$ &&&\\\hline
+Variance only, first factor fixed at $-1$ &&&\\\hline
 Both paths open &&&\\\hline
 \end{tabularx}}
 
 \vfill
 \problem{05b}{Return to the original input}
-Now recompute the mean and $d$ from $x$. Use the last row of the table for both experiments.
-\writein{Increase $x_2$ by 0.03. How much does each entry of $d$ change?}
-\writein{What is the starting slope of $L$ with respect to $x_2$?}
-\writein{Increase all three inputs by $h$. What is the slope with respect to $h$?}
+Now move $x$ and recompute everything. Multiply each change in $d$ by the corresponding slope in the last row above, then add. Divide by the size of the input change to find the starting slope.
+\writein{Increase $x_2$ by $0.03$. How much does each entry of $d$ change?}
+\writein{What is the starting slope of $L$ for $x_2$?}
+\writein{Instead increase all three inputs by a small amount $h$. What is the slope for $h$?}
 \writein{Would both experiments leave $L$ exactly unchanged for a larger step?}
 
 \newpage
-\pagehead{WORKSHEET \enspace / \enspace 3}{Try it without a template}{Explain one entry before writing a formula for the whole vector.}
+\pagehead{WORKSHEET \enspace / \enspace 5}{Try it without a template}{Explain one entry before writing a formula for the whole vector.}
 
 \problem{06}{A layer with a shortcut}
-Start with $x=[1,2,3]$ and gain $g=3$. Each output gets the input plus a multiple of its deviation from the mean.
+Start with $x=[1,2,3]$. To get the output row $y$, keep each input and add three times its deviation from the mean (input minus mean). The multiplier $3$ is the \textbf{gain} $g$. Use the first output as the loss.
 \[
 y=x+g(x-\mathrm{mean}(x)) \qquad L=y_0
 \]
-\writein{Raise only $x_2$ by $h$. What is the slope of $L$ with respect to $h$?}
+\writein{Raise only $x_2$ by a small amount $h$. What is the slope of $L$ for $h$?}
 \writein{Raise all three inputs by $h$. Which part survives? What is the slope?}
 
-Now allow any loss, with upstream slopes $u_i=\partial L/\partial y_i$. Derive the slope for $x_j$ by tracing each use. Then find a value of $g$ that makes your answer easy to check.
+Now let the loss depend on every output. Call the list of output slopes $u$. For position $i$, that means $u_i=\partial L/\partial y_i$. Pick any input position $j$ and trace the three uses of $x_j$.
 \writein{Through the shortcut}
 \writein{Through the $x_j$ inside its own deviation}
 \writein{Through the mean shared by all outputs}
 \writein{My result for $\partial L/\partial x_j$}
-\writein{My check for a special gain}
+\writein{Pick a value of $g$ that makes your answer easy to check. Why does it work?}
 
 \vfill
 \problem{07}{Predict a training step from the targets}
-There is one weight $w=0$. The logits for example $i$ are $[f_iw,0]$, where $f_i$ is its feature. The model assigns each letter probability $0.5$. The loss is the mean cross-entropy.
+Example $i$ has one input number, its \textbf{feature} $f_i$. Multiply by the shared weight $w$ to get letter 0's logit, $f_iw$. Letter 1's logit is always zero. Start at $w=0$, so both letters have probability $0.5$.
+
+Write $dw$ for the slope of the mean loss with respect to $w$. Use the logit rule from Exercise 4 and remember that we average the two losses.
 
 {\renewcommand{\arraystretch}{1.72}
 \begin{tabularx}{\linewidth}{cYYYY}
@@ -182,13 +280,13 @@ There is one weight $w=0$. The logits for example $i$ are $[f_iw,0]$, where $f_i
 0 & 2 & 0 &&\\\hline
 1 & 1 & 1 &&\\\hline
 \end{tabularx}}
-\writein{What is $dw$? Which way will gradient descent move $w$?}
+\writein{What is $dw$? To lower the loss, should $w$ increase or decrease?}
 \writein{Change only the second feature to 2. Recompute $dw$ at $w=0$.}
 \writein{How well is the model predicting in that second case?}
 
 \vfill
 \problem{08}{Tomorrow \enspace / \enspace Two letters with the same gradient}
-Close your notes. A tiny embedding table is $C=[4,9,2]$. Look up three entries, $a=C_2$, $b=C_0$ and $c=C_2$. Find all entries of $dC$ for each score.
+A tiny embedding table $C=[4,9,2]$ stores one number per letter. Look up $a=C_2$, $b=C_0$ and $c=C_2$. For each loss, find $dC$, the three slopes for the table entries in order.
 \[
 L=3a-2b-3c \quad dC=\blank{29mm}
 \qquad\quad L=3a-2b-c \quad dC=\blank{29mm}
@@ -207,7 +305,7 @@ The outputs move by $+0.02$ and $-0.02$ for every $q$. At $q=3$ the contribution
 
 \vfill
 \ans{02}{A weight affects one output column}
-Only column 0 moves. The changes in that column are $[0.02,-0.01]$. Weight them by $[3,5]$ to get $\Delta L=0.06-0.05=0.01$, so the slope is $1$. For $W_{kj}$, example $i$ contributes $X_{ik}G_{ij}$. Summing over $i$ gives the dot product of two columns, hence $dW=X^\mathsf{T}G$.
+Only column 0 moves. Its changes are $[0.02,-0.01]$. Multiply by $[3,5]$ and add to get $\Delta L=0.06-0.05=0.01$, so the slope is $1$. For a weight in row $k$, column $j$, pair column $k$ of $X$ with column $j$ of $G$. This gives $dW=X^\mathsf{T}G$, where $\mathsf{T}$ swaps rows and columns.
 
 \vfill
 \ans{03}{Check independence by changing another example}
@@ -219,8 +317,8 @@ With the mean, one logit has slope $-0.25/2=-0.125$. The shared bias gathers bot
 
 \vfill
 \ans{05a}{Add the paths that use the same entry}
-The direct route gives $[1,0,0]$. For the other route, multiply three slopes,
-$(2d_j/3)(-1/2)(-1)=d_j/3$. This gives $[-1/3,0,1/3]$. Their sum is $[2/3,0,1/3]$, the full gradient for \code{diff}. In 05b, \code{ddiff\_1} is just the direct route.
+The direct route gives $[1,0,0]$. On the other route, take any entry $d_j$ and multiply three slopes,
+$(2d_j/3)(-1/2)(-1)=d_j/3$. The last factor is $d_0=-1$. The variance route gives $[-1/3,0,1/3]$. Adding the two routes gives $[2/3,0,1/3]$.
 
 \vfill
 \ans{05b}{A zero slope can hide curvature}
@@ -253,7 +351,7 @@ Raising $x_2$ alone raises the mean by $h/3$. The first output changes by $-3h/3
 
 \vfill
 \ans{07}{Opposing examples can balance}
-The mean gives score gradients $[-0.25,+0.25]$. The features multiply them, so $dw=2(-0.25)+1(0.25)=-0.25$. Gradient descent increases $w$. For features $[2,2]$ the contributions cancel even though both predictions remain $50/50$.
+The mean gives score gradients $[-0.25,+0.25]$. The features multiply them, so $dw=2(-0.25)+1(0.25)=-0.25$. This negative slope means increasing $w$ a little lowers the loss. For features $[2,2]$ the contributions cancel even though both predictions remain $50/50$.
 
 \vfill
 \ans{08}{Unused and cancelled}
