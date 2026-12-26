@@ -1,0 +1,261 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[scale=.94]{tgheros}
+\usepackage{microtype,amsmath,amssymb,array,tabularx,booktabs}
+\usepackage[table]{xcolor}
+\usepackage{fancyhdr,tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[margin=19mm,top=15mm,bottom=21mm,footskip=11mm]{geometry}
+\usepackage[hidelinks,pdftitle={05c - Backprop by prediction},pdfsubject={Worksheet and worked answers for Stage 1}]{hyperref}
+
+\definecolor{ink}{HTML}{182D44}
+\definecolor{blue}{HTML}{1F4E9C}
+\definecolor{rust}{HTML}{AD441A}
+\definecolor{muted}{HTML}{455D75}
+\definecolor{line}{HTML}{B5C5D4}
+\definecolor{sky}{HTML}{EFF4FA}
+\definecolor{sand}{HTML}{FCF1EA}
+\color{ink}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlength{\abovedisplayskip}{6pt}
+\setlength{\belowdisplayskip}{6pt}
+\setlength{\abovedisplayshortskip}{5pt}
+\setlength{\belowdisplayshortskip}{5pt}
+\setlength{\tabcolsep}{6pt}
+\setlength{\arrayrulewidth}{.4pt}
+\arrayrulecolor{line}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\sffamily\small\color{muted}Learn Transformers\enspace / \enspace Stage 1\enspace / \enspace 05c}
+\fancyfoot[R]{\sffamily\small\color{muted}Backprop by prediction\hspace{14pt}\textbf{\color{blue}\thepage\ of 4}}
+\newcolumntype{Y}{>{\centering\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\pagehead}[3]{%
+  {\sffamily\small\bfseries\color{blue}05c\enspace / \enspace BACKPROP BY PREDICTION\hfill\color{rust}#1\par}
+  \vspace{1pt}{\color{blue}\hrule height 1.1pt}\vspace{9pt}%
+  {\sffamily\bfseries\fontsize{23}{26}\selectfont #2\par}
+  {\sffamily\color{muted}#3\par}\vspace{6pt}}
+\newcommand{\problem}[2]{\par\medskip
+  {\sffamily\bfseries\large\color{blue}\textcolor{rust}{#1}\hspace{9pt}#2\par}}
+\newcommand{\writein}[1]{\par\vspace{3pt}{\small\sffamily\color{muted}#1\hspace{6pt}\hrulefill\par}\vspace{5pt}}
+\newcommand{\blank}[1]{\makebox[#1]{\color{line}\hrulefill}}
+\newcommand{\ruled}{\par\vspace{9pt}{\color{line}\hrule}\vspace{4pt}}
+\newcommand{\thd}[1]{{\small\sffamily\bfseries #1}}
+\newcommand{\callout}[2]{\par\begingroup\setlength{\fboxsep}{7pt}%
+  \colorbox{sand}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\small\sffamily
+  \textbf{\color{rust}#1}\enspace #2}}\par\endgroup}
+\newcommand{\ans}[2]{\par\vspace{4pt}{\sffamily\bfseries\color{blue}\textcolor{rust}{#1}\hspace{7pt}#2\par}\nopagebreak}
+
+\begin{document}
+\pagehead{WORKSHEET \enspace / \enspace 1}{Follow a single nudge}{Predict on paper first. Keep page 4 aside until you've written down your reasons.}
+
+\problem{01}{Can both outputs move while the loss stays still?}
+Let $\hat x=[2s,-2s]$ and $L=3\hat x_0+q\hat x_1$. Increase $s$ from $0.50$ to $0.51$. The outputs move by $+0.02$ and $-0.02$. How much does each term add to the change in loss?
+
+{\renewcommand{\arraystretch}{1.60}
+\begin{tabularx}{\linewidth}{cYYYY}
+\rowcolor{sky}\thd{Weight $q$} & \thd{Change in $3\hat x_0$} & \thd{Change in $q\hat x_1$} & \thd{Total $\Delta L$} & \thd{Slope $\Delta L/\Delta s$}\\
+1 & $+0.06$ & $-0.02$ & $+0.04$ & $+4$\\\hline
+3 &&&&\\\hline
+5 &&&&\\\hline
+\end{tabularx}}
+\writein{What stays fixed when $q$ changes?}
+\ruled
+
+\vfill
+\problem{02}{Trace one weight through two examples}
+The layer computes $O=XW$. The upstream gradient $G$ (\code{dout} in the notebook) tells you how sensitive the loss is to each entry of $O$. Use $L=\sum_{i,j}G_{ij}O_{ij}$ with $G$ fixed. Indices start at zero.
+\[
+X=\begin{bmatrix}1&2\\3&-1\end{bmatrix}\qquad
+W=\begin{bmatrix}2&-1\\\textcolor{rust}{\mathbf{4}}&3\end{bmatrix}\qquad
+G=\begin{bmatrix}3&-2\\5&4\end{bmatrix}
+\]
+Raise only $W_{1,0}$ from $4$ to $4.01$. Fill in all four changes, including zeros.
+\[
+\Delta O=\begin{bmatrix}
+\blank{16mm}&\blank{16mm}\\[8pt]
+\blank{16mm}&\blank{16mm}
+\end{bmatrix}
+\qquad\Delta L=\blank{22mm}\qquad
+\frac{\partial L}{\partial W_{1,0}}=\blank{22mm}
+\]
+\writein{Which two products use this weight?}
+\writein{Generalize to one entry of $dW$, then write the matrix expression.}
+\ruled
+
+\vfill
+\problem{03}{A softmax bug that survives a row-sum check}
+\callout{My mistake in 05b}{I summed down the batch. The tensor had the expected shape, but its first row of probabilities added up to 0.839. Here both rules pass the initial check.}
+Let $C$ contain the exponentiated logits. $P$ divides each entry by its column sum and $Q$ divides it by its row sum. Only the second context changes.
+\[
+C_{\rm before}=\begin{bmatrix}3&1\\1&3\end{bmatrix}
+\quad\longrightarrow\quad
+C_{\rm after}=\begin{bmatrix}3&1\\\textcolor{rust}{\mathbf{5}}&3\end{bmatrix}
+\qquad P_{0,0}^{\rm after}=\blank{16mm}\qquad Q_{0,0}^{\rm after}=\blank{16mm}
+\]
+\writein{Which rule keeps the contexts independent? How did you tell?}
+\ruled
+
+\newpage
+\pagehead{WORKSHEET \enspace / \enspace 2}{Separate the paths}{For each experiment, mark the quantity that changes and the quantities you hold fixed.}
+
+\problem{04}{A single logit and a shared bias}
+\callout{My question in 05b}{Why multiply by $1/B$? Compare two reductions on the same pair of examples.}
+One correct letter has probability $0.75$. For this example alone, the slope of cross-entropy with respect to the correct logit is $0.75-1=-0.25$. Duplicate the example. A shared bias $b$ increases the correct logit of \emph{both} rows by the same amount.
+
+{\renewcommand{\arraystretch}{1.75}
+\begin{tabularx}{\linewidth}{lYY}
+\rowcolor{sky}\thd{Loss} & \thd{Slope for row 0's logit only} & \thd{Slope for the shared bias}\\
+$(L_0+L_1)/2$ &&\\\hline
+$L_0+L_1$ &&\\\hline
+\end{tabularx}}
+\writein{Which reduction preserves the bias update when you duplicate the data?}
+
+\vfill
+\problem{05a}{LayerNorm from the middle of the graph}
+Take one row $x=[1,2,3]$. Subtract its mean to get $d=[-1,0,1]$, called \code{diff} in 05b. Let $v$ be the mean of the three squared entries of $d$. Choose $\epsilon=1/3$ here so the scale $s=1/\sqrt{v+\epsilon}$ starts at 1. The loss reads the first normalized entry, $L=d_0s$.
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,>=Stealth,thick,
+  node/.style={rounded corners=2pt,fill=sky,inner xsep=8pt,inner ysep=5pt,text=ink},
+  lab/.style={font=\sffamily\small,text=muted}]
+\node[node] (d) at (0,0) {$d=[-1,0,1]$};
+\node[node] (v) at (4,-.48) {$v=2/3$};
+\node[node] (s) at (7,-.48) {$s=1$};
+\node[node,fill=sand] (l) at (10.6,0) {$L=d_0s$};
+\draw[->,blue] (d.north) -- ++(0,.48) -| (l.north);
+\node[lab,above] at (5.3,.79) {direct use of $d_0$};
+\draw[->,rust] (d.east) -- ++(.5,0) |- (v.west);
+\draw[->,rust] (v.east) -- (s.west);
+\draw[->,rust] (s.east) -- ++(.56,0) |- (l.west);
+\node[lab,below] at (5.4,-.83) {all three entries affect the variance};
+\end{tikzpicture}
+\end{center}
+
+Treat the entries of $d$ as independent controls for now. Work out each slope. At the starting point, increasing $v$ by a tiny $h$ changes $s$ by about $-h/2$.
+
+{\renewcommand{\arraystretch}{1.54}
+\begin{tabularx}{\linewidth}{lYYY}
+\rowcolor{sky}\thd{What can move?} & $\partial L/\partial d_0$ & $\partial L/\partial d_1$ & $\partial L/\partial d_2$\\
+Direct path only, $s$ fixed at 1 &&&\\\hline
+Variance only, left factor fixed at $-1$ &&&\\\hline
+Both paths open &&&\\\hline
+\end{tabularx}}
+
+\vfill
+\problem{05b}{Return to the original input}
+Now recompute the mean and $d$ from $x$. Use the last row of the table for both experiments.
+\writein{Increase $x_2$ by 0.03. How much does each entry of $d$ change?}
+\writein{What is the starting slope of $L$ with respect to $x_2$?}
+\writein{Increase all three inputs by $h$. What is the slope with respect to $h$?}
+\writein{Would both experiments leave $L$ exactly unchanged for a larger step?}
+
+\newpage
+\pagehead{WORKSHEET \enspace / \enspace 3}{Try it without a template}{Explain one entry before writing a formula for the whole vector.}
+
+\problem{06}{A layer with a shortcut}
+Start with $x=[1,2,3]$ and gain $g=3$. Each output gets the input plus a multiple of its deviation from the mean.
+\[
+y=x+g(x-\mathrm{mean}(x)) \qquad L=y_0
+\]
+\writein{Raise only $x_2$ by $h$. What is the slope of $L$ with respect to $h$?}
+\writein{Raise all three inputs by $h$. Which part survives? What is the slope?}
+
+Now allow any loss, with upstream slopes $u_i=\partial L/\partial y_i$. Derive the slope for $x_j$ by tracing each use. Then find a value of $g$ that makes your answer easy to check.
+\writein{Through the shortcut}
+\writein{Through the $x_j$ inside its own deviation}
+\writein{Through the mean shared by all outputs}
+\writein{My result for $\partial L/\partial x_j$}
+\writein{My check for a special gain}
+
+\vfill
+\problem{07}{Predict a training step from the targets}
+There is one weight $w=0$. The logits for example $i$ are $[f_iw,0]$, where $f_i$ is its feature. The model assigns each letter probability $0.5$. The loss is the mean cross-entropy.
+
+{\renewcommand{\arraystretch}{1.72}
+\begin{tabularx}{\linewidth}{cYYYY}
+\rowcolor{sky}\thd{Example} &\thd{Feature $f_i$} & \thd{True letter} & \thd{Slope for $f_i w$} & \thd{Effect on $dw$}\\
+0 & 2 & 0 &&\\\hline
+1 & 1 & 1 &&\\\hline
+\end{tabularx}}
+\writein{What is $dw$? Which way will gradient descent move $w$?}
+\writein{Change only the second feature to 2. Recompute $dw$ at $w=0$.}
+\writein{How well is the model predicting in that second case?}
+
+\vfill
+\problem{08}{Tomorrow \enspace / \enspace Two letters with the same gradient}
+Close your notes. A tiny embedding table is $C=[4,9,2]$. Look up three entries, $a=C_2$, $b=C_0$ and $c=C_2$. Find all entries of $dC$ for each score.
+\[
+L=3a-2b-3c \quad dC=\blank{29mm}
+\qquad\quad L=3a-2b-c \quad dC=\blank{29mm}
+\]
+\writein{Which entry was unused? Which was used more than once?}
+
+\vfill
+\callout{Note for my future self}{Pick the first step where your explanation changed. What small test would catch that mistake next time?}
+\ruled\ruled
+
+\newpage
+\pagehead{WORKED ANSWERS}{Check the reasoning}{Compare the first quantity that moved, the signs along each path and the final sum.}
+
+\ans{01}{Equal weights cancel opposite motions}
+The outputs move by $+0.02$ and $-0.02$ for every $q$. At $q=3$ the contributions are $+0.06$ and $-0.06$, so both the change and the slope are zero. At $q=5$ they are $+0.06$ and $-0.10$. The loss falls by $0.04$ for a $0.01$ step, giving slope $-4$.
+
+\vfill
+\ans{02}{A weight affects one output column}
+Only column 0 moves. The changes in that column are $[0.02,-0.01]$. Weight them by $[3,5]$ to get $\Delta L=0.06-0.05=0.01$, so the slope is $1$. For $W_{kj}$, example $i$ contributes $X_{ik}G_{ij}$. Summing over $i$ gives the dot product of two columns, hence $dW=X^\mathsf{T}G$.
+
+\vfill
+\ans{03}{Check independence by changing another example}
+$P_{0,0}=3/(3+5)=0.375$. $Q_{0,0}=3/(3+1)=0.75$. Choose $Q$. The first context should keep its prediction. The original symmetry hid the bug because every row and column summed to 4 before normalization.
+
+\vfill
+\ans{04}{Averaging and sharing have separate effects}
+With the mean, one logit has slope $-0.25/2=-0.125$. The shared bias gathers both contributions, so its slope is $-0.25$, unchanged by duplication. With the sum the slopes are $-0.25$ and $-0.50$ respectively.
+
+\vfill
+\ans{05a}{Add the paths that use the same entry}
+The direct route gives $[1,0,0]$. For the other route, multiply three slopes,
+$(2d_j/3)(-1/2)(-1)=d_j/3$. This gives $[-1/3,0,1/3]$. Their sum is $[2/3,0,1/3]$, the full gradient for \code{diff}. In 05b, \code{ddiff\_1} is just the direct route.
+
+\vfill
+\ans{05b}{A zero slope can hide curvature}
+\begin{minipage}[c]{.60\linewidth}
+The mean rises by $0.01$, so $\Delta d=[-0.01,-0.01,0.02]$. The first-order change is $(2/3)(-0.01)+(1/3)(0.02)=0$. Moving $x_2$ alone by $0.03$ still raises $L$ by about $0.000049$.
+
+Shifting all entries by $h$ also shifts the mean by $h$. Every centered value stays fixed for any $h$. Both slopes are zero, but only the common shift leaves the loss exactly unchanged.
+\end{minipage}\hfill
+\begin{minipage}[c]{.36\linewidth}
+\centering
+\begin{tikzpicture}[x=8.7cm,y=.3cm]
+\draw[line,thin] (-.32,0)--(.32,0) (0,-.3)--(0,6.45);
+\draw[rust,dashed,thick] (-.3,0)--(.3,0);
+% Rationalize 1 - (1+h/3)/s and plot thousandths to keep TeX's fixed-point precision.
+\draw[blue,very thick] plot[domain=-.3:.3,samples=65,variable=\h,
+  declare function={den(\a)=sqrt(1+2*\a/3+2*\a*\a/9);}]
+  (\h,{1000*\h*\h/(9*den(\h)*(den(\h)+1+\h/3))});
+\fill[ink] (0,0) circle (1.5pt);
+\node[font=\scriptsize\sffamily,text=blue,fill=white,inner sep=1pt] at (0,4.8) {Move only $x_2$};
+\node[font=\scriptsize\sffamily,text=rust] at (0,-1) {Move all three};
+\node[font=\scriptsize] at (-.30,-1) {$-.3$};
+\node[font=\scriptsize] at (.30,-1) {$+.3$};
+\node[font=\scriptsize\sffamily,text=muted] at (0,7) {Change in loss vs.\ step $h$};
+\end{tikzpicture}
+\end{minipage}
+
+\vfill
+\ans{06}{The shortcut carries a common shift}
+Raising $x_2$ alone raises the mean by $h/3$. The first output changes by $-3h/3=-h$. With a common shift, the deviation stays fixed and the shortcut adds $h$. The slopes are $-1$ and $+1$. For a general upstream gradient, the three routes give $dx_j=u_j+g u_j-g\,\mathrm{mean}(u)$. At $g=0$ this reduces to $u_j$.
+
+\vfill
+\ans{07}{Opposing examples can balance}
+The mean gives score gradients $[-0.25,+0.25]$. The features multiply them, so $dw=2(-0.25)+1(0.25)=-0.25$. Gradient descent increases $w$. For features $[2,2]$ the contributions cancel even though both predictions remain $50/50$.
+
+\vfill
+\ans{08}{Unused and cancelled}
+The two gradients are $[-2,0,0]$ and $[-2,0,2]$. Entry 1 was never read. Entry 2 was read twice. Its contributions were $+3$ and $-3$, then $+3$ and $-1$.
+\end{document}
