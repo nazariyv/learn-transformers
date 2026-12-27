@@ -59,27 +59,27 @@ def ch01_merge_pair(merge_pair):
 
 
 def ch01_train_bpe(train_bpe):
-    # Classic hand-traced toy example: "aaabdaaabac"
-    # Bytes: a=97, b=98, c=99, d=100
-    # Merge 1: (97, 97) -> 256  => [256, 97, 98, 100, 256, 97, 98, 97, 99]  (len 9)
-    # Merge 2: (256, 97) -> 257 OR (97, 98) -> 257 (tie of count 2; both valid!)
-    merges, vocab = train_bpe("aaabdaaabac", vocab_size=259)
+    merges, vocab = train_bpe("Speak, speak.", vocab_size=259)
     if len(merges) != 3:
         _fail(f"vocab_size=259 should learn 259 - 256 = 3 merges, got {len(merges)}")
     if len(vocab) != 259:
         _fail(f"vocab should have 259 entries (0..258), got {len(vocab)}")
-    first_pair, first_id = next(iter(merges.items()))
-    if first_pair != (97, 97) or first_id != 256:
-        _fail(
-            f"first merge on 'aaabdaaabac' must be (97, 97) -> 256 ('aa' appears 4x), "
-            f"got {first_pair} -> {first_id}"
-        )
-    if vocab[256] != b"aa":
-        _fail(f"vocab[256] should be b'aa', got {vocab[256]!r}")
+    # Match the notebook's first-seen tie rule so the later traces reproduce.
+    expected = [((112, 101), b"pe"), ((256, 97), b"pea"), ((257, 107), b"peak")]
+    for new_id, (pair, piece) in enumerate(expected, start=256):
+        if merges.get(pair) != new_id:
+            _fail(
+                f"Round {new_id - 255} on 'Speak, speak.' should join {pair} into ID {new_id}. "
+                "Recount on the current tokens. When counts tie, use the first pair seen from the left."
+            )
+        if vocab.get(new_id) != piece:
+            _fail(f"vocab[{new_id}] should be {piece!r}. Join the bytes of the two input IDs.")
     for k in range(256):
         if vocab[k] != bytes([k]):
             _fail(f"base vocab[{k}] should be {bytes([k])!r}, got {vocab[k]!r}")
-    _ok("train_bpe learns merges in order and builds the byte-lookup vocab cleanly")
+    if train_bpe("I", vocab_size=260)[0]:
+        _fail("A single byte has no pair. Stop even if there is room in the vocabulary.")
+    _ok("The three rules reproduce 'pe', 'pea' and 'peak'. All 256 base bytes are still available.")
 
 
 def ch01_encode_decode(encode, decode, train_bpe):
@@ -113,13 +113,14 @@ def ch01_encode_decode(encode, decode, train_bpe):
             "Are you applying merges in training order (lowest new_id first)?"
         )
 
-    # Order sensitivity check: merging in wrong order misses downstream composite tokens
-    # Build merges where (97, 98)->256 and (256, 99)->257
-    ordered_merges = {(97, 98): 256, (256, 99): 257}
-    if encode("abc", ordered_merges) != [257]:
+    # As in "hear me speak", with just the three relevant rules renumbered.
+    # "me" is both earlier in the input and more frequent, but "e " has priority.
+    ordered_merges = {(101, 32): 256, (109, 256): 257, (109, 101): 258}
+    got = encode("me me", ordered_merges)
+    if got != [257, 258]:
         _fail(
-            f"encode('abc', {{(97,98):256, (256,99):257}}) should be [257], "
-            f"got {encode('abc', ordered_merges)}. Always merge the pair with the LOWEST new_id first."
+            f"With 'e ' → 256, 'm' + 'e ' → 257 and 'me' → 258, encode('me me') gave {got}. "
+            "Expected [257, 258]. Choose the earliest learned rule that fits, then look again."
         )
     _ok(f"encode & decode round-trip cleanly (including Unicode/emoji) and compress {raw_len} -> {tok_len} tokens ({raw_len/tok_len:.2f}x)")
 
@@ -142,6 +143,13 @@ def ch02_causal_average(causal_average):
     if not torch.allclose(got, ref, atol=1e-5):
         if torch.allclose(got[:, 0], x.mean(dim=1), atol=1e-4):
             _fail("position 0 sees future tokens! Did you apply the lower-triangular causal mask before softmax?")
+        allowed = torch.ones(T, T).tril()
+        column_weights = allowed / allowed.sum(dim=0, keepdim=True)
+        if torch.allclose(got, column_weights @ x, atol=1e-5):
+            _fail(
+                "The columns sum to one. Each row should instead divide its weight among visible sources. "
+                "For example, row 0 must put all its weight on position 0."
+            )
         _fail("values differ from the causal running average. Check tril, masked_fill(-inf), softmax(dim=-1), and @ x.")
     _ok("causal_average matches the explicit loop to 1e-5 with zero future leakage")
 
@@ -213,7 +221,7 @@ def ch02_multi_head(MultiHeadAttention):
     if dead:
         _fail(f"these parameters received zero gradient: {dead}")
 
-    # Verify head-splitting equivalence: for a single head (n_head=1), compare against direct math
+    # Compare every head against the scaled, masked calculation before joining the results.
     if hasattr(mha, "q_proj") and hasattr(mha, "k_proj") and hasattr(mha, "v_proj") and hasattr(mha, "out_proj"):
         mha.eval()
         with torch.no_grad():
@@ -258,6 +266,9 @@ def ch03_embeddings(TokenAndPositionEmbedding):
     out_diff = emb(diff)
     if torch.allclose(out_diff[0, 0], out_diff[1, 0], atol=1e-5):
         _fail("different tokens at pos 0 produced identical vectors — did you include tok_emb?")
+    expected = emb.tok_emb(idx) + emb.pos_emb(torch.arange(T))
+    if not torch.allclose(out, expected, atol=1e-5):
+        _fail("For each position t, add its slot vector pos_emb(t) to the vector for the token at idx[b, t].")
     _ok("TokenAndPositionEmbedding combines token + position embeddings cleanly")
 
 
@@ -315,6 +326,8 @@ def ch03_ffn(FeedForward):
     expected_params = 8 * C * C + 5 * C
     if n_params != expected_params:
         _fail(f"expected 4x expansion ({expected_params} params for C={C}: C->4C->C with biases), got {n_params}")
+    if not torch.allclose(out, ffn.fc2(F.gelu(ffn.fc1(x))), atol=1e-5):
+        _fail("The width is right. Check where you apply GELU between the two linear layers.")
     _ok(f"FeedForward (C={C} -> {4*C} -> {C}, {n_params:,} params): exact shape and position-wise independence")
 
 
@@ -333,19 +346,21 @@ def ch03_block(TransformerBlock):
         x2[:, 5, :] += 100.0
         if not torch.allclose(blk(x.detach())[:, :5, :], blk(x2)[:, :5, :], atol=1e-5):
             _fail("CAUSALITY LEAK inside TransformerBlock! Token t=5 affected outputs at t < 5.")
-    # Residual identity test: zeroing the two sublayer outputs must leave out == x
-    with torch.no_grad():
-        blk_copy = TransformerBlock(n_embd=C, n_head=n_head, block_size=16)
-        blk_copy.eval()
-        for name, p in blk_copy.named_parameters():
-            if "out_proj" in name or "fc2" in name or "proj" in name or "net.2" in name:
-                p.zero_()
-        # Check residual highway via gradient even if attribute names differ
     loss = out.pow(2).mean()
     loss.backward()
     if x.grad is None or x.grad.abs().mean().item() < 1e-4:
         _fail("input x received near-zero gradient — check your residual connections (x = x + ...).")
-    _ok("TransformerBlock preserves shape (B, T, C), enforces causality, and routes gradients cleanly")
+    with torch.no_grad():
+        after_attention = x + blk.attn(blk.ln1(x))
+        expected = after_attention + blk.ffn(blk.ln2(after_attention))
+        for projection in (blk.attn.out_proj, blk.ffn.fc2):
+            for parameter in projection.parameters():
+                parameter.zero_()
+        if not torch.allclose(blk(x), x, atol=1e-5):
+            _fail("With both updates zero, the block should return its input. Which path carries it unchanged?")
+        if not torch.allclose(out, expected, atol=1e-5):
+            _fail("Check the order. The second LayerNorm and the second addition both need the updated stream.")
+    _ok("The block is causal, uses the updated stream and preserves the input when both updates are zero.")
 
 
 # =============================================================================
@@ -365,8 +380,13 @@ def ch04_gpt_model(GPT, vocab_size=65):
     if loss is not None:
         _fail("when targets=None, forward should return (logits, None)")
 
-    # 2. Forward with targets -> initial loss near -ln(1/V)
-    _, loss2 = model(idx, targets)
+    # Check target alignment independently of the approximate initial loss.
+    with_targets, loss2 = model(idx, targets)
+    if loss2 is None or loss2.ndim != 0:
+        _fail("With targets, return a single mean loss over all B * T positions.")
+    per_row = -F.log_softmax(with_targets, dim=-1).gather(-1, targets.unsqueeze(-1))
+    if not torch.allclose(loss2, per_row.mean(), atol=1e-5):
+        _fail("Pair logits[b, t] with targets[b, t] and average the losses over B * T positions.")
     expected_init = math.log(vocab_size)
     if not (expected_init - 0.6 <= loss2.item() <= expected_init + 0.8):
         _fail(
@@ -390,14 +410,20 @@ def ch04_gpt_model(GPT, vocab_size=65):
     if tuple(gen.shape) != (1, 41):
         _fail(f"generate(start of len 1, max_new_tokens=40) should return shape (1, 41), got {tuple(gen.shape)}")
 
-    # 5. Check weight tying
-    tied = (
-        hasattr(model, "tok_emb")
-        and hasattr(model, "lm_head")
-        and model.tok_emb.weight.data_ptr() == model.lm_head.weight.data_ptr()
-    )
-    tie_note = " (weight tying active!)" if tied else ""
-    _ok(f"GPT forward, causality, init loss ({loss2.item():.2f} vs {expected_init:.2f}), and generate(>block_size) all pass{tie_note}")
+    # With a unique maximum, top_k=1 leaves just that token for each prompt.
+    with torch.no_grad():
+        prompts = idx[:, :3]
+        last_scores = model(prompts)[0][:, -1]
+        next_ids = model.generate(prompts, max_new_tokens=1, top_k=1)
+        if not torch.equal(next_ids[:, :-1], prompts):
+            _fail("Keep the entire prompt and append one new token per step.")
+        chosen = last_scores.gather(1, next_ids[:, -1:])
+        if not torch.equal(chosen, last_scores.amax(dim=-1, keepdim=True)):
+            _fail("With top_k=1, only the highest score in the last row of each snippet may be sampled.")
+
+    if model.tok_emb.weight is not model.lm_head.weight:
+        _fail("The token embedding and output head should share the same parameter. Copying values won't tie them.")
+    _ok(f"GPT passes the loss, causality, weight tying and generation checks. Initial loss {loss2.item():.2f}.")
 
 
 def ch04_lr_schedule(get_lr):
@@ -427,15 +453,17 @@ def ch04_lr_schedule(get_lr):
 
 
 def ch04_overfit_batch(final_loss: float):
-    if final_loss > 0.15:
+    if not math.isfinite(final_loss) or final_loss >= 0.15:
         _fail(
-            f"single-batch loss is still {final_loss:.3f} (need < 0.15). "
-            "If a GPT cannot memorize 1 batch, there is a bug in the model, loss, or training step!"
+            f"Single-batch loss is {final_loss:.3f}. This exercise aims for less than 0.15. "
+            "Check target alignment, batch reuse and whether the optimiser updates the weights."
         )
-    _ok(f"single-batch overfit sanity check passed (loss = {final_loss:.4f} < 0.15) — architecture & gradients verified!")
+    _ok(f"The model fitted the fixed batch (loss {final_loss:.4f}). Next, test on unseen text.")
 
 
 def ch04_gpt_trained(val_loss: float, target: float = 2.05):
+    if not math.isfinite(val_loss):
+        _fail("Validation loss is non-finite. Inspect the first step where the training loss becomes non-finite.")
     if val_loss > target:
         _fail(f"val loss {val_loss:.4f} is above target {target:.2f}. Train more steps or tune max_lr.")
-    _ok(f"GPT trained cleanly! val loss = {val_loss:.4f} (perplexity = {math.exp(val_loss):.1f}; random guessing was 65.0)")
+    _ok(f"Validation loss {val_loss:.4f} meets the reference target of {target:.2f}.")

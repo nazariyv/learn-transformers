@@ -19,6 +19,7 @@ You can also open the notebooks in VS Code (pick the `.venv` Python as the kerne
 - Stuck? Open the **▸ Hint** under the exercise. Still stuck? Ask Claude about that exercise.
 - Don't open `stage1/checks.py`. It contains the answers.
 - In **05c**, make a prediction and write a reason before running the check. Keep your first answer so you can compare it with the measured change. The [standalone worksheet](docs/notes/05c-backprop-worksheet.pdf) walks through the first example and has worked answers on page 6.
+- In **Stage 2**, follow the line “Speak, speak.” from the tokenizer to the model's prediction after `Sp`. Try each prediction on paper before running the cell. Each exercise has a **Hint** and a separate **Worked solution**.
 
 ## The path
 
@@ -31,10 +32,10 @@ You can also open the notebooks in VS Code (pick the `.venv` Python as the kerne
 | 5 | `stage1/05_backprop_ninja.ipynb` | every gradient by hand | 4–6 h |
 | 5b | [05b · Backprop by hand](stage1/05b_backprop_clean.ipynb) | a shorter route through the MLP, cross-entropy and LayerNorm | 1.5–2.5 h |
 | 5c | [05c · Backprop by prediction](stage1/05c_backprop_by_prediction.ipynb) | predict how one change moves the loss, then test your reasoning on a new layer | 50–70 min |
-| 6 | `stage2/01_bpe_tokenizer.ipynb` | UTF-8 Byte Pair Encoding tokenizer (`train`, `encode`, `decode`) | 2–3 h |
-| 7 | `stage2/02_self_attention.ipynb` | causal mask, Q/K/V, $\sqrt{d_k}$ scaling, vectorized Multi-Head Attention | 3–4 h |
-| 8 | `stage2/03_transformer_block.ipynb` | positional encodings, LayerNorm, residual streams, GELU MLP, Transformer block | 3–4 h |
-| 9 | `stage2/04_gpt_from_scratch.ipynb` | full GPT, weight tying, AdamW + warmup/cosine + grad clip, Shakespeare training & top-k sampling | 3–5 h |
+| 6 | [01 · Byte Pair Encoding](stage2/01_bpe_tokenizer.ipynb) | Learn pieces from text, use the rules on unseen passages and recover the original bytes | 2–3 h |
+| 7 | [02 · Self-attention](stage2/02_self_attention.ipynb) | Work out one row of attention, hide future tokens and combine several heads | 3–4 h |
+| 8 | [03 · Transformer block](stage2/03_transformer_block.ipynb) | Give tokens a position, normalise their features and add attention and feed-forward updates | 3–4 h |
+| 9 | [04 · GPT from scratch](stage2/04_gpt_from_scratch.ipynb) | Predict each next character, fit one batch, train on Shakespeare and sample new text | 3–5 h |
 
 For backprop, choose **05** or **05b**. If you find yourself guessing from shapes, try **05c** at any point and then return to the exercise you paused.
 
