@@ -19,7 +19,7 @@ dependencies = [
 [tool.pyright]
 # Each stage folder is its own import root, so `from data import ...` finds stage1/data.py or
 # stage2/data.py, not the dataset folder data/ at the top of the repo.
-executionEnvironments = [{ root = "stage1" }, { root = "stage2" }]
+executionEnvironments = [{ root = "stage1" }, { root = "stage2" }, { root = "stage3" }]
 venvPath = "."
 venv = ".venv"
 # "basic" or stricter flags ~75 false alarms here: torch's type hints say `.grad` may be None and
@@ -27,7 +27,10 @@ venv = ".venv"
 typeCheckingMode = "off"
 
 [tool.ruff.lint.isort]
-known-first-party = ["checks", "data", "gpt_checks", "gpt_data"]
+known-first-party = [
+    "checks", "data", "gpt_checks", "gpt_data", "gpt_layers",
+    "dit_checks", "dit_data", "dit_layers", "dit_train", "labs", "stage3",
+]
 
 [tool.ruff.lint.per-file-ignores]
 # Exercise stubs set up names that your solution will use: a random seed `g`, the shapes `B, T, C`.
@@ -35,9 +38,9 @@ known-first-party = ["checks", "data", "gpt_checks", "gpt_data"]
 
 [tool.ty.environment]
 python = "./.venv"
-# The stage folders are where the notebooks' own modules (checks, data, ...) live. Leaving out the repo
-# root keeps the dataset folder data/ from hiding stage1/data.py.
-root = ["./stage1", "./stage2"]
+# Resolve the early notebooks' local modules first, then the shared labs package.
+# This keeps stage1/data.py ahead of the top-level dataset cache.
+root = ["./stage1", "./stage2", "./stage3", "."]
 
 [tool.ty.rules]
 # Same false alarms as Pylance's stricter modes (see [tool.pyright]): torch's type hints say `.grad` may be

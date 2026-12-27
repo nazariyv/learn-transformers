@@ -21,6 +21,18 @@ def _close(a: float, b: float, tol: float) -> bool:
     return abs(a - b) < tol
 
 
+def attempt(check, *args, **kwargs) -> bool:
+    """Let an unfinished exercise stay open on Run All. Real failures still raise."""
+    try:
+        check(*args, **kwargs)
+    except NotImplementedError as error:
+        if not str(error).startswith("Exercise "):
+            raise
+        print(f"Open · {error}")
+        return False
+    return True
+
+
 # =============================================================================
 # 01 · BPE tokenizer
 # =============================================================================
@@ -34,6 +46,8 @@ def ch01_count_pairs(count_pairs):
         _fail(f"count_pairs([5, 5, 5, 5]) should count 3 adjacent pairs {{(5, 5): 3}}, got {got_overlap}")
     if count_pairs([]) != {} or count_pairs([42]) != {}:
         _fail("sequences of length 0 or 1 have no adjacent pairs and should return {}")
+    if list(count_pairs([90, 10, 30, 10, 30])) != [(90, 10), (10, 30), (30, 10)]:
+        _fail("Preserve the order of first appearance. The first pair seen wins a tie during training.")
     _ok("count_pairs handles normal sequences, repeated tokens, and edge cases")
 
 
@@ -82,7 +96,27 @@ def ch01_train_bpe(train_bpe):
     _ok("The three rules reproduce 'pe', 'pea' and 'peak'. All 256 base bytes are still available.")
 
 
+def ch01_decode(decode):
+    vocab = {i: bytes([i]) for i in range(256)}
+    vocab[256] = b"caf\xc3"
+    if decode([256, 169], vocab) != "café":
+        _fail("The final byte of the first piece begins é. Join the raw bytes before decoding.")
+    if decode([195], vocab) != "\ufffd" or decode([], vocab) != "":
+        _fail("An incomplete final character needs errors='replace'. Empty input should give empty text.")
+    _ok("Decoding joins bytes before interpreting UTF-8, even across a token boundary.")
+
+
 def ch01_encode_decode(encode, decode, train_bpe):
+    # As in "hear me speak", with just the three relevant rules renumbered.
+    # "me" is both earlier in the input and more frequent, but "e " has priority.
+    ordered_merges = {(101, 32): 256, (109, 256): 257, (109, 101): 258}
+    got = encode("me me", ordered_merges)
+    if got != [257, 258]:
+        _fail(
+            f"With 'e ' → 256, 'm' + 'e ' → 257 and 'me' → 258, encode('me me') gave {got}. "
+            "Expected [257, 258]. Choose the earliest learned rule that fits, then look again."
+        )
+
     sample = (
         "To be, or not to be, that is the question:\n"
         "Whether 'tis nobler in the mind to suffer\n"
@@ -113,15 +147,9 @@ def ch01_encode_decode(encode, decode, train_bpe):
             "Are you applying merges in training order (lowest new_id first)?"
         )
 
-    # As in "hear me speak", with just the three relevant rules renumbered.
-    # "me" is both earlier in the input and more frequent, but "e " has priority.
-    ordered_merges = {(101, 32): 256, (109, 256): 257, (109, 101): 258}
-    got = encode("me me", ordered_merges)
-    if got != [257, 258]:
-        _fail(
-            f"With 'e ' → 256, 'm' + 'e ' → 257 and 'me' → 258, encode('me me') gave {got}. "
-            "Expected [257, 258]. Choose the earliest learned rule that fits, then look again."
-        )
+    line_rules, _ = train_bpe("Speak, speak.", vocab_size=259)
+    if encode("Sp", line_rules) != [83, 112] or encode("Speak", line_rules) != [83, 258]:
+        _fail("Encode the supplied text alone. A longer input can change where the last token ends.")
     _ok(f"encode & decode round-trip cleanly (including Unicode/emoji) and compress {raw_len} -> {tok_len} tokens ({raw_len/tok_len:.2f}x)")
 
 
@@ -154,6 +182,37 @@ def ch02_causal_average(causal_average):
     _ok("causal_average matches the explicit loop to 1e-5 with zero future leakage")
 
 
+def ch02_attention_weights(attention_weights):
+    # In the worked row the hidden key would win without a causal mask.
+    query = torch.tensor([[[0.0], [1.0], [0.0]]])
+    key = torch.tensor([[[math.log(3)], [0.0], [math.log(9)]]])
+    allowed = torch.ones(3, 3, dtype=torch.bool).tril()
+    weights = attention_weights(query, key, allowed)
+    if weights.shape != (1, 3, 3):
+        _fail("Return one weight per reader and source. The final multiplication by values comes later.")
+    if not torch.allclose(weights[0, 1], torch.tensor([0.75, 0.25, 0.0]), atol=1e-6):
+        if torch.allclose(weights.sum(dim=-2), torch.ones(1, 3), atol=1e-6):
+            _fail("Your columns sum to one. Hold a reader fixed and normalise over its possible sources.")
+        _fail("After Sp the visible odds are 3 to 1. Mask the e before normalising each reader's row.")
+    # Distinguish reading the supplied mask from always constructing a triangle.
+    only_self = torch.eye(3, dtype=torch.bool)
+    if not torch.allclose(attention_weights(query, key, only_self)[0], only_self.float()):
+        _fail("Use the supplied allowed table. When only the diagonal is visible, each reader gets itself.")
+
+    rng = torch.Generator().manual_seed(11)
+    for shape in ((2, 5, 4), (2, 3, 5, 4)):
+        q, k = (torch.randn(shape, generator=rng) for _ in range(2))
+        allowed = torch.ones(5, 5, dtype=torch.bool).tril()
+        got = attention_weights(q, k, allowed)
+        # Compute one reader at a time using elementwise products.
+        for t in range(5):
+            dots = (q[..., t:t+1, :] * k[..., :t+1, :]).sum(-1)
+            expected = F.pad((dots / math.sqrt(4)).softmax(-1), (0, 4 - t))
+            if not torch.allclose(got[..., t, :], expected, atol=1e-6):
+                _fail(f"Reader {t} at width 4 has the wrong weights. Divide by sqrt(4) and sum over sources.")
+    _ok("Each query distributes one unit of weight over visible keys, independently in each head.")
+
+
 def ch02_single_head(SingleHeadAttention):
     torch.manual_seed(0)
     B, T, C, H = 2, 6, 16, 8
@@ -163,6 +222,8 @@ def ch02_single_head(SingleHeadAttention):
     out = head(x)
     if tuple(out.shape) != (B, T, H):
         _fail(f"expected output shape {(B, T, H)}, got {tuple(out.shape)}")
+    if not torch.allclose(out[:, 0], head.value(x[:, 0]), atol=1e-5):
+        _fail("The first reader has only one possible source. Its output must be the first value.")
 
     # Causality check: changing token at t=4 MUST NOT affect outputs at t=0,1,2,3
     x2 = x.clone()
@@ -211,7 +272,11 @@ def ch02_multi_head(MultiHeadAttention):
     x2[:, 5, :] += 50.0
     out2 = mha(x2)
     if not torch.allclose(out[:, :5, :], out2[:, :5, :], atol=1e-5):
-        _fail("CAUSALITY LEAK! Changing token t=5 affected outputs at t < 5.")
+        _fail("Token 5 changed earlier rows. Check the mask and restore the position axis before joining heads.")
+    if not all(hasattr(mha, name) for name in ("q_proj", "k_proj", "v_proj", "out_proj", "tril")):
+        _fail("Expose q_proj, k_proj, v_proj, out_proj and tril so the attention map can inspect them.")
+    if mha.tril.shape != (1, 1, 16, 16):
+        _fail("Use two singleton dimensions on the mask so it can be sliced and shared across heads and snippets.")
 
     # Verify gradients flow through all parameters
     mha.train()
@@ -222,25 +287,24 @@ def ch02_multi_head(MultiHeadAttention):
         _fail(f"these parameters received zero gradient: {dead}")
 
     # Compare every head against the scaled, masked calculation before joining the results.
-    if hasattr(mha, "q_proj") and hasattr(mha, "k_proj") and hasattr(mha, "v_proj") and hasattr(mha, "out_proj"):
-        mha.eval()
-        with torch.no_grad():
-            d_k = C // n_head
-            q = mha.q_proj(x).view(B, T, n_head, d_k).transpose(1, 2)
-            k = mha.k_proj(x).view(B, T, n_head, d_k).transpose(1, 2)
-            v = mha.v_proj(x).view(B, T, n_head, d_k).transpose(1, 2)
-            att = (q @ k.transpose(-2, -1)) * (d_k ** -0.5)
-            mask = torch.tril(torch.ones(T, T))
-            att = att.masked_fill(mask == 0, float("-inf"))
-            att = F.softmax(att, dim=-1)
-            y = (att @ v).transpose(1, 2).contiguous().view(B, T, C)
-            ref = mha.out_proj(y)
-            got = mha(x)
-        if not torch.allclose(got, ref, atol=1e-5):
-            _fail(
-                "output differs from exact multi-head attention. "
-                "Common bug: calling .view(B, T, C) directly WITHOUT .transpose(1, 2).contiguous() first!"
-            )
+    mha.eval()
+    with torch.no_grad():
+        d_k = C // n_head
+        q = mha.q_proj(x).view(B, T, n_head, d_k).transpose(1, 2)
+        k = mha.k_proj(x).view(B, T, n_head, d_k).transpose(1, 2)
+        v = mha.v_proj(x).view(B, T, n_head, d_k).transpose(1, 2)
+        att = (q @ k.transpose(-2, -1)) / math.sqrt(d_k)
+        mask = torch.tril(torch.ones(T, T))
+        att = att.masked_fill(mask == 0, float("-inf"))
+        att = F.softmax(att, dim=-1)
+        y = (att @ v).transpose(1, 2).contiguous().view(B, T, C)
+        ref = mha.out_proj(y)
+        got = mha(x)
+    if not torch.allclose(got, ref, atol=1e-5):
+        _fail(
+            "output differs from exact multi-head attention. "
+            "Common bug: calling .view(B, T, C) directly WITHOUT .transpose(1, 2).contiguous() first!"
+        )
 
     _ok(f"MultiHeadAttention ({n_head} heads, d_k={C // n_head}): exact shapes, causal, and gradients flow cleanly")
 
@@ -281,6 +345,12 @@ def ch03_layernorm(LayerNorm):
     x = torch.randn(4, 7, C) * 3.5 - 2.0
     got = mine(x)
     exp = ref(x)
+    if not torch.allclose(mine(torch.full_like(x, 5)), torch.zeros_like(x), atol=1e-6):
+        _fail("For a constant row, centring gives zero. Keep eps inside the square root.")
+    changed = x.clone()
+    changed[:, -1, 0] += 5.0
+    if not torch.allclose(mine(changed)[:, :-1], got[:, :-1], atol=1e-5):
+        _fail("The final token changed earlier outputs. Only features of the current token enter its statistics.")
     if tuple(got.shape) != tuple(x.shape):
         _fail(f"expected shape {tuple(x.shape)}, got {tuple(got.shape)}")
     if not torch.allclose(got, exp, atol=1e-5):
@@ -289,14 +359,16 @@ def ch03_layernorm(LayerNorm):
         var_unbiased = x.var(-1, keepdim=True, unbiased=True)
         alt = (x - mean) / torch.sqrt(var_unbiased + 1e-5)
         if torch.allclose(got, alt, atol=1e-4):
-            _fail("close, but LayerNorm uses BIASED variance: x.var(-1, unbiased=False, keepdim=True) (dividing by C, not C-1).")
+            _fail("You divided by C - 1. This row contains all C features to normalise. Use unbiased=False.")
         _fail("output doesn't match nn.LayerNorm. Normalize across dim=-1 (keepdim=True), then scale by gamma and add beta.")
     # Also test after changing gamma and beta
     with torch.no_grad():
         g_vals = torch.randn(C)
         b_vals = torch.randn(C)
-        mine.gamma.copy_(g_vals); mine.beta.copy_(b_vals)
-        ref.weight.copy_(g_vals); ref.bias.copy_(b_vals)
+        mine.gamma.copy_(g_vals)
+        mine.beta.copy_(b_vals)
+        ref.weight.copy_(g_vals)
+        ref.bias.copy_(b_vals)
     if not torch.allclose(mine(x), ref(x), atol=1e-5):
         _fail("when gamma != 1 or beta != 0, output diverges from nn.LayerNorm. Return gamma * x_hat + beta.")
     # Independence across batch examples (unlike BatchNorm!)
@@ -343,7 +415,9 @@ def ch03_block(TransformerBlock):
     # Causality check
     with torch.no_grad():
         x2 = x.detach().clone()
-        x2[:, 5, :] += 100.0
+        # A common shift across all features would disappear in pre-LayerNorm.
+        x2[:, 5, 0] += 10.0
+        x2[1, 5, 1] -= 6.0
         if not torch.allclose(blk(x.detach())[:, :5, :], blk(x2)[:, :5, :], atol=1e-5):
             _fail("CAUSALITY LEAK inside TransformerBlock! Token t=5 affected outputs at t < 5.")
     loss = out.pow(2).mean()
@@ -351,6 +425,8 @@ def ch03_block(TransformerBlock):
     if x.grad is None or x.grad.abs().mean().item() < 1e-4:
         _fail("input x received near-zero gradient — check your residual connections (x = x + ...).")
     with torch.no_grad():
+        if blk.ln1 is blk.ln2:
+            _fail("The two updates have separate LayerNorm parameters. Construct a new layer for each.")
         after_attention = x + blk.attn(blk.ln1(x))
         expected = after_attention + blk.ffn(blk.ln2(after_attention))
         for projection in (blk.attn.out_proj, blk.ffn.fc2):
@@ -366,10 +442,33 @@ def ch03_block(TransformerBlock):
 # =============================================================================
 # 04 · Full GPT from Scratch
 # =============================================================================
-def ch04_gpt_model(GPT, vocab_size=65):
+def ch04_token_loss(token_loss):
+    rng = torch.Generator().manual_seed(21)
+    for batch, length, vocab in ((1, 3, 7), (2, 4, 4), (3, 1, 9)):
+        # A slice with a gap between rows also occurs when shortening context.
+        scores = torch.randn(batch, length + 1, vocab, generator=rng)[:, :length].requires_grad_()
+        y = torch.randint(vocab, (batch, length), generator=rng)
+        got = token_loss(scores, y)
+        expected = -scores.log_softmax(-1).gather(-1, y.unsqueeze(-1)).mean()
+        if not isinstance(got, torch.Tensor) or got.ndim != 0 or not torch.allclose(got, expected, atol=1e-6):
+            _fail("Pair each (snippet, position) with its own target. Keep the vocabulary intact and average once.")
+        if not got.requires_grad:
+            _fail("The loss has the right value but lost its gradient. Return the loss tensor directly.")
+        grad, = torch.autograd.grad(got, scores, allow_unused=True)
+        reference = (scores.detach().softmax(-1) - F.one_hot(y, vocab)) / y.numel()
+        if grad is None or not torch.allclose(grad, reference, atol=1e-6):
+            _fail("Every vocabulary row needs the softmax minus its own target indicator, scaled by 1 / (B * T).")
+    _ok("Each target met the correct vocabulary row, including when T and V were equal.")
+
+
+def ch04_gpt_forward(GPT, vocab_size=65):
     torch.manual_seed(0)
     B, T = 2, 16
     model = GPT(vocab_size=vocab_size, n_embd=32, n_head=4, n_layer=2, block_size=32)
+    if not isinstance(model.blocks, nn.ModuleList) or len(model.blocks) != 2 or model.blocks[0] is model.blocks[1]:
+        _fail("Create two distinct blocks inside an nn.ModuleList. Repeating the same object shares its weights.")
+    if model.tok_emb.weight is not model.lm_head.weight:
+        _fail("The embedding and output head should share one parameter. Copying equal values won't tie them.")
     idx = torch.randint(0, vocab_size, (B, T))
     targets = torch.randint(0, vocab_size, (B, T))
 
@@ -379,9 +478,18 @@ def ch04_gpt_model(GPT, vocab_size=65):
         _fail(f"logits should have shape {(B, T, vocab_size)}, got {tuple(logits.shape)}")
     if loss is not None:
         _fail("when targets=None, forward should return (logits, None)")
+    with torch.no_grad():
+        hidden = model.tok_emb(idx) + model.pos_emb(torch.arange(T))
+        for block in model.blocks:
+            hidden = block(hidden)
+        expected_logits = model.lm_head(model.ln_f(hidden))
+        if not torch.allclose(logits, expected_logits, atol=1e-5):
+            _fail("Trace one token through both embeddings, every block, the final LayerNorm and the output head.")
 
     # Check target alignment independently of the approximate initial loss.
     with_targets, loss2 = model(idx, targets)
+    if not torch.allclose(with_targets, logits, atol=1e-5):
+        _fail("Supplying targets should only add a loss. The logits must stay the same with dropout disabled.")
     if loss2 is None or loss2.ndim != 0:
         _fail("With targets, return a single mean loss over all B * T positions.")
     per_row = -F.log_softmax(with_targets, dim=-1).gather(-1, targets.unsqueeze(-1))
@@ -404,7 +512,59 @@ def ch04_gpt_model(GPT, vocab_size=65):
         if not torch.allclose(l1[:, :10, :], l2[:, :10, :], atol=1e-5):
             _fail("CAUSALITY LEAK in GPT! Changing token 10 affected logits at positions < 10.")
 
-    # 4. Generate longer than block_size (tests context cropping idx[:, -block_size:])
+    _ok(f"GPT passes the forward, alignment, causality and weight-tying checks. Initial loss {loss2.item():.2f}.")
+
+
+def ch04_sampling_probs(sampling_probs):
+    scores = torch.tensor([[3., 0., 1., 2.], [0., 1., -1., -1.]])
+    for temperature, top_k in [(1.0, None), (0.5, None), (1.7, 2), (0.8, 20), (1.0, 3)]:
+        got = sampling_probs(scores.clone(), temperature=temperature, top_k=top_k)
+        scaled = scores / temperature
+        if top_k is not None and top_k < scores.size(1):
+            thresholds = scaled.sort(descending=True).values[:, top_k - 1:top_k]
+            scaled = scaled.masked_fill(scaled < thresholds, -torch.inf)
+        expected = scaled.softmax(-1)
+        if got.shape != scores.shape or not torch.allclose(got, expected, atol=1e-6):
+            _fail(f"Check temperature={temperature}, top_k={top_k}. Each row needs its own cutoff. Keep all ties.")
+    _ok("Temperature changes the odds. Top-k filters and renormalises each snippet independently.")
+
+
+def ch04_sample_tokens(sample_tokens):
+    """Test the moving window independently of the learner's GPT."""
+    class NextInteger(nn.Module):
+        block_size = 3
+
+        def __init__(self):
+            super().__init__()
+            self.windows = []
+
+        def forward(self, idx):
+            if self.training or torch.is_grad_enabled():
+                _fail("Use model.eval() to disable dropout and torch.no_grad() to skip gradient tracking.")
+            self.windows.append(idx.clone())
+            # The only possible next ID after j is (j + 1) modulo 7.
+            allowed = F.one_hot((idx + 1) % 7, num_classes=7).bool()
+            return torch.zeros_like(allowed, dtype=torch.float).masked_fill(~allowed, -torch.inf), None
+
+    model = NextInteger()
+    prompt = torch.tensor([[4, 5], [0, 1]])
+    expected = torch.tensor([[4, 5, 6, 0, 1, 2], [0, 1, 2, 3, 4, 5]])
+    got = sample_tokens(model, prompt, max_new_tokens=4)
+    if len(model.windows) != 4:
+        _fail("Each new token needs a fresh prediction based on the text so far.")
+    for step, window in enumerate(model.windows):
+        end = prompt.size(1) + step
+        if not torch.equal(window, expected[:, max(0, end - model.block_size):end]):
+            _fail(f"At draw {step + 1}, feed the most recent three IDs of each snippet, or all if shorter.")
+    if not torch.equal(got, expected):
+        _fail("Use the last row to append one ID per snippet. Return the full prompt and all the new IDs.")
+    _ok("The window advances one position per draw while the returned sequence keeps the full prompt.")
+
+
+def ch04_generation(GPT, vocab_size=65):
+    torch.manual_seed(0)
+    model = GPT(vocab_size=vocab_size, n_embd=32, n_head=4, n_layer=2, block_size=8)
+    idx = torch.randint(0, vocab_size, (2, 16))
     start = torch.zeros((1, 1), dtype=torch.long)
     gen = model.generate(start, max_new_tokens=40, temperature=1.0, top_k=10)
     if tuple(gen.shape) != (1, 41):
@@ -421,9 +581,21 @@ def ch04_gpt_model(GPT, vocab_size=65):
         if not torch.equal(chosen, last_scores.amax(dim=-1, keepdim=True)):
             _fail("With top_k=1, only the highest score in the last row of each snippet may be sampled.")
 
-    if model.tok_emb.weight is not model.lm_head.weight:
-        _fail("The token embedding and output head should share the same parameter. Copying values won't tie them.")
-    _ok(f"GPT passes the loss, causality, weight tying and generation checks. Initial loss {loss2.item():.2f}.")
+        # Check every decision after the window has started moving.
+        extended = model.generate(idx.clone(), max_new_tokens=3, top_k=1)
+        if not torch.equal(extended[:, :idx.size(1)], idx) or extended.shape[1] != idx.size(1) + 3:
+            _fail("A prompt longer than the window must still appear in full in the returned sequence.")
+        for t in range(idx.size(1), extended.size(1)):
+            last = model(extended[:, t - model.block_size:t])[0][:, -1]
+            if not torch.equal(last.gather(1, extended[:, t:t+1]), last.amax(-1, keepdim=True)):
+                _fail("Feed the most recent block_size tokens on every step. Read only the last row.")
+    _ok("Generation keeps the prompt and uses the most recent context, even beyond the window.")
+
+
+def ch04_gpt_model(GPT, vocab_size=65):
+    """Combined check for the original exercise and previously saved solutions."""
+    ch04_gpt_forward(GPT, vocab_size)
+    ch04_generation(GPT, vocab_size)
 
 
 def ch04_lr_schedule(get_lr):
@@ -444,12 +616,66 @@ def ch04_lr_schedule(get_lr):
     lr_mid = get_lr(550, max_lr, min_lr, warmup, total)
     if not _close(lr_mid, 0.5 * (max_lr + min_lr), 2e-5):
         _fail(f"halfway through cosine decay (step 550), lr should be ~{0.5*(max_lr+min_lr):.5f}, got {lr_mid:.5f}")
+    # Linear and cosine decay agree at both ends and at the midpoint.
+    quarter = get_lr(325, max_lr, min_lr, warmup, total)
+    expected = min_lr + (max_lr - min_lr) * (1 + math.sqrt(0.5)) / 2
+    if not _close(quarter, expected, 1e-6):
+        _fail("At step 325 a quarter of the decay has elapsed. Linear decay would also pass the midpoint check.")
     # End & past end
     lr_end = get_lr(1000, max_lr, min_lr, warmup, total)
     lr_past = get_lr(1500, max_lr, min_lr, warmup, total)
     if not (_close(lr_end, min_lr, 1e-6) and _close(lr_past, min_lr, 1e-6)):
         _fail(f"at/after max_steps, lr should clamp to min_lr={min_lr}, got {lr_end}, {lr_past}")
     _ok("get_lr implements linear warmup -> cosine decay -> min_lr clamp")
+
+
+def ch04_update_weights(update_weights):
+    """An exact, small step catches clipping too late and accumulating old gradients."""
+    class Probe(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.w = nn.Parameter(torch.zeros(2))
+
+        def forward(self, x, y):
+            pred = self.w @ x
+            return pred, (pred - y).square() / 2
+
+    model = Probe()
+    model.w.grad = torch.tensor([-3.0, 2.0])
+    opt = torch.optim.SGD(model.parameters(), lr=0.1)
+    update_weights(model, opt, torch.tensor([3.0, 4.0]), torch.tensor(-1.0))
+    if not torch.allclose(model.w, torch.tensor([-0.06, -0.08]), atol=1e-6):
+        _fail("Clear the previous gradients. Clip the new [3, 4] to length 1 before calling step().")
+    _ok("One update cleared the old gradients, clipped the new ones and changed both weights.")
+
+
+def ch04_train_step(train_step):
+    """Check the integration on a stream where every successor is known."""
+    class Probe(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.a = nn.Parameter(torch.zeros(()))
+            self.b = nn.Parameter(torch.zeros(()))
+
+        def forward(self, x, y):
+            if x.shape != (2, 5) or y.shape != x.shape:
+                _fail("Use batch_size snippets with block_size input tokens and one target per token.")
+            if not torch.equal(x + 1, y) or not torch.all(x[:, 1:] == y[:, :-1]):
+                _fail("Sample adjacent inputs and targets from the supplied data using get_batch.")
+            return None, 0.5 * (self.a + self.b)
+
+    model = Probe()
+    opt = torch.optim.SGD([{"params": [model.a]}, {"params": [model.b]}], lr=0.3)
+    cfg = {
+        "batch_size": 2, "block_size": 5, "max_lr": 0.04, "min_lr": 0.01,
+        "warmup_steps": 4, "max_steps": 20,
+    }
+    train_step(model, opt, torch.arange(40), 2, cfg)
+    if not all(_close(group["lr"], 0.02, 1e-7) for group in opt.param_groups):
+        _fail("At step 2 of a four-step warmup, set every optimiser group to half the peak rate.")
+    if not all(_close(p.item(), -0.01, 1e-6) for p in model.parameters()):
+        _fail("Update both parameters once, using the new rate and the supplied optimiser.")
+    _ok("A short step paired each input with its successor and applied the scheduled rate to both groups.")
 
 
 def ch04_overfit_batch(final_loss: float):
